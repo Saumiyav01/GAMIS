@@ -1,549 +1,168 @@
-# GAMIS V4
+<div align="center">
+
+# GAMIS
+
 ### Governed Autonomous Multi-Agent Investigation System
 
-**Autonomous investigation. Enforced authority. Verifiable execution.**
+**A local research prototype for evidence-backed investigations with authority enforced outside the model.**
 
-GAMIS is a governed multi-agent investigation framework designed to execute complex investigative tasks through specialized AI agents while maintaining strict boundaries around permissions, authorization, tool execution, evidence handling and accountability.
+<img src="docs/assets/gamis-architecture.svg" alt="GAMIS flow: mission, supervisor, authority, workers, gateway, synthetic tools, evidence and audit" width="100%">
 
-Unlike conventional autonomous agent systems that rely primarily on LLM instructions to control behaviour, GAMIS places governance outside the LLM. Agents can investigate, analyse and verify information, but their execution authority is independently validated by the governance layer.
+![Python](https://img.shields.io/badge/Python-3.12%2B-DDF3E5?style=flat-square&labelColor=20262D) ![FastAPI](https://img.shields.io/badge/API-FastAPI-DDF3E5?style=flat-square&labelColor=20262D) ![SQLite](https://img.shields.io/badge/State-SQLite-DDF3E5?style=flat-square&labelColor=20262D) ![React](https://img.shields.io/badge/Frontend-React%20%2B%20TypeScript-F9E4EB?style=flat-square&labelColor=20262D) ![Status](https://img.shields.io/badge/Status-Local%20prototype-F9E4EB?style=flat-square&labelColor=20262D)
 
-The objective is to combine autonomous reasoning with enforceable security boundaries and traceable execution.
+[Quick start](#quick-start) · [Architecture](#architecture) · [How it works](#how-it-works) · [Implementation](#implementation) · [Verification](#verification) · [Limitations](#limitations) · [Roadmap](#roadmap)
 
----
+</div>
 
-## 1. The Problem
+## Overview
 
-Autonomous AI agents introduce significant security and reliability challenges:
+An investigation agent needs access to records and tools, yet model-generated instructions are not a reliable authorization boundary. GAMIS separates proposed work from permission to execute it. A supervisor decomposes a mission, an independent Authority Service issues scoped signed assignments, and workers submit tool requests through a gateway that checks those assignments before dispatch.
 
-- **Excessive authority:** Agents may attempt operations beyond their intended responsibilities.
-- **Prompt injection:** Malicious instructions embedded in retrieved content can influence model behaviour.
-- **Uncontrolled tool execution:** Agents may invoke tools without sufficient authorization.
-- **Evidence integrity:** Investigation conclusions may lack reliable provenance.
-- **Runaway execution:** Unbounded tool calls and resource consumption can create operational risks.
-- **Insufficient accountability:** Conventional agent workflows may not provide verifiable records of execution.
+The current target is **local investigation of generated synthetic security records**. It provides research, analysis and verification workers; evidence-linked claims; signed tool receipts; a hash-chained audit ledger; recovery checkpoints; a command-line interface; and a local API/dashboard. It does not connect to production systems. The central engineering contribution is the explicit trust boundary between model output and deterministic authorization code.
 
-GAMIS addresses these challenges through an independent governance architecture that separates reasoning from authorization.
+## Architecture
 
----
+The diagram above shows the primary execution path. The supervisor proposes worker tasks but cannot grant itself permission. The Authority Service validates grant scope and signs assignments. Workers use the Secure Tool Gateway, which checks identity, signature, scope, expiry, permission, budget, approval and replay conditions before invoking a registered adapter. Receipts, evidence and audit events feed a structured report.
 
-## 2. Core Architecture
+| Boundary | Implementation | Role |
+|---|---|---|
+| Mission and workers | `backend/gamis/agents/`, `runtime.py` | Decompose, execute and report on a mission |
+| Authorization | `backend/gamis/authority/`, `security/` | Validate grants and sign/verify scoped assignments |
+| Tool execution | `backend/gamis/gateway/`, `tools/` | Enforce tool policy; dispatch synthetic adapters |
+| Provenance | `backend/gamis/evidence/`, `audit/`, `storage/` | Store content, receipts and chained events in local state |
+| Interface | `backend/app/`, `gamis_dashboard.html` | Expose the runtime through a loopback API and dashboard |
 
-GAMIS follows a governance-first architecture.
+The React/Vite project in `frontend/` is a separate **unconnected shell**. The served dashboard is `gamis_dashboard.html`. See [API contract](docs/API.md) and [architecture notes](docs/ARCHITECTURE.md); some phase wording in those older documents may lag the current code.
 
-```text
-                 MISSION INITIATOR
-                        |
-                        v
-                   MISSION GRANT
-                        |
-                        v
-               LLM SUPERVISOR
-               (Task Proposals)
-                        |
-                        v
-              AUTHORITY SERVICE
-             (Independent Validation)
-                        |
-                        v
-              SIGNED WORK ORDERS
-                        |
-           +------------+------------+
-           |            |            |
-           v            v            v
-      RESEARCH      ANALYSIS     VERIFICATION
-       WORKER        WORKER         WORKER
-           |            |            |
-           +------------+------------+
-                        |
-                        v
-             SECURE TOOL GATEWAY
-                        |
-             +----------+----------+
-             |          |          |
-             v          v          v
-           READ       ACTION    TOOL POLICY
-           TOOLS      TOOLS     ENFORCEMENT
-             |          |
-             +----------+
-                        |
-                        v
-                EXECUTION RECEIPTS
-                        |
-             +----------+----------+
-             |                     |
-             v                     v
-       EVIDENCE STORE         AUDIT LEDGER
-             |                     |
-             +----------+----------+
-                        |
-                        v
-               INVESTIGATION REPORT
-```
+## How it works
 
-### Architectural Components
+1. The CLI or API submits an objective with synthetic host and indicator scope.
+2. The supervisor proposes bounded tasks; the Authority Service validates and signs worker assignments.
+3. Research, analysis and verification workers request registered tools through the gateway. The sample `case_action` adapter is disabled; the demo uses READ grants.
+4. The gateway records decisions and signed receipts. Evidence and worker bundles retain references to the records used.
+5. Aggregation correlates supporting and conflicting claims and produces an evidence-backed report.
+6. Mission checkpoints permit validated resume; cancellation suspends the durable grant before further dispatch.
 
-| Component | Responsibility |
+A signed receipt supports execution provenance. It does not prove that a worker's interpretation is correct.
+
+## Capabilities and status
+
+| Capability | Status | Evidence in repository |
+|---|---|---|
+| Scoped grants, signed assignments and tool checks | Implemented for local runtime | `backend/gamis/authority/`, `gateway/`, security tests |
+| Three worker roles and structured reports | Implemented for synthetic investigations | `backend/gamis/agents/`, `runtime.py`, integration tests |
+| Evidence store, audit chain and read-only verifier | Implemented | `backend/gamis/evidence/`, `audit/`, `cli.py` |
+| Checkpoint recovery and bounded READ retry | Implemented with local limits | `backend/tests/integration/test_p6_p7_recovery.py` |
+| Deterministic mock provider | Implemented | `backend/gamis/llm/provider.py`, integration tests |
+| Ollama provider | Implemented; live inference unverified here | `backend/gamis/llm/provider.py`, mocked HTTP tests |
+| FastAPI and served HTML dashboard | Implemented; browser validation not recorded | `backend/app/`, `gamis_dashboard.html` |
+| React/Vite frontend | Shell only | `frontend/src/App.tsx` |
+| Production tools and human ACTION approval | Not implemented | Sample ACTION adapter disabled |
+
+## Implementation
+
+| Layer | Technology |
 |---|---|
-| Mission Initiator | Defines the investigation objective and constraints. |
-| Mission Grant | Establishes the maximum permitted authority. |
-| LLM Supervisor | Decomposes investigations into proposed tasks. |
-| Authority Service | Independently validates and authorizes assignments. |
-| Signed Work Orders | Bind worker identity, scope, permissions and execution limits. |
-| Specialized Workers | Perform research, analysis and verification. |
-| Secure Tool Gateway | Enforces authorization before tool execution. |
-| Evidence Store | Preserves investigation evidence and provenance. |
-| Audit Ledger | Maintains a tamper-evident execution history. |
-
----
-
-## 3. Multi-Agent System
-
-GAMIS uses specialized workers rather than relying on a single general-purpose agent.
-
-### Research Worker — Evidence Reader
-
-Responsibilities:
-- Retrieve assigned investigation records.
-- Identify relevant events.
-- Extract supporting evidence.
-- Produce evidence-linked findings.
-
-### Analysis Worker — Intelligence Analyst
-
-Responsibilities:
-- Analyse suspicious patterns.
-- Correlate investigation records.
-- Identify potential relationships.
-- Develop analytical claims.
-
-### Verification Worker — Responder
-
-Responsibilities:
-- Examine investigation findings.
-- Check supporting evidence.
-- Identify contradictions and missing information.
-- Assess whether conclusions are adequately supported.
-
-### LLM Supervisor
-
-The supervisor coordinates the investigation and proposes task assignments.
-
-It cannot independently authorize its own requests, modify governance policies or bypass the Authority Service.
-
----
-
-## 4. Governance and Security
-
-GAMIS separates agent reasoning from execution authority.
-
-### Independent Authorization
-
-Each worker receives a signed assignment that defines its permitted execution scope.
-
-Authorization checks include:
-
-- Mission grant validation.
-- Assignment signature verification.
-- Worker identity validation.
-- Permission enforcement.
-- Scope validation.
-- Expiry and revocation checks.
-- Resource budget enforcement.
-- Approval requirements.
-
-### Secure Tool Gateway
-
-All worker tool execution is routed through the Secure Tool Gateway.
-
-The gateway enforces:
-
-- READ and ACTION permission separation.
-- Tool registry validation.
-- Assignment and grant verification.
-- Execution budgets.
-- Approval gating for restricted actions.
-- Idempotency and replay protection.
-- Signed execution receipts.
-- Audit and evidence integration.
-
-Workers do not directly access tool adapters.
-
-### Cryptographic Accountability
-
-GAMIS uses cryptographic signing and verification to establish the integrity and provenance of assignments and execution receipts.
-
-The audit ledger uses hash chaining to make unauthorized historical modifications detectable.
-
-**Important:** A valid execution receipt establishes execution provenance and integrity; it does not independently prove that an agent's interpretation or conclusion is correct.
-
-### Prompt Injection Boundaries
-
-Retrieved documents, tool outputs and model-generated content are treated as untrusted data.
-
-Untrusted content must not be allowed to modify:
-
-- Worker permissions.
-- Mission authority.
-- Budgets.
-- Tool registry.
-- Governance policies.
-- Authorization decisions.
-
----
-
-## 5. Evidence and Investigation Workflow
-
-GAMIS associates investigation findings with evidence references and execution provenance.
-
-The investigation workflow is:
-
-1. Receive an investigation objective.
-2. Decompose the objective into bounded tasks.
-3. Validate and authorize worker assignments.
-4. Execute research and analysis through controlled tools.
-5. Collect evidence and execution receipts.
-6. Verify findings and identify limitations.
-7. Produce an evidence-backed investigation report.
-
-Reports can contain:
-
-- Investigation objective.
-- Executive summary.
-- Worker findings.
-- Evidence references.
-- Supporting claims.
-- Confidence assessments.
-- Missing information.
-- Investigation limitations.
-- Execution receipt references.
-
-GAMIS should distinguish between observed evidence, analytical inference and unverified conclusions.
-
----
-
-## 6. Technology Stack
-
-| Layer | Technologies |
-|---|---|
-| Backend | Python |
-| Agent orchestration | Python-based multi-agent runtime |
-| Local LLM inference | Ollama |
-| Default configured model | Qwen 2.5 7B |
-| Cryptography | Ed25519-based signing and verification |
-| Persistence | SQLite |
-| API | Python backend API |
-| Frontend | React, TypeScript, Vite |
-| Styling | Tailwind CSS |
-| Testing | Pytest |
-
-The system supports deterministic mock execution for testing and demonstration without requiring a running LLM.
-
-Ollama provides the local inference path when configured and available.
-
----
-
-## 7. Project Structure
+| Backend | Python 3.12+, Pydantic, FastAPI, Uvicorn |
+| Signing | Ed25519 via `cryptography` |
+| State | SQLite and content-addressed local evidence objects |
+| Models | Deterministic mock or locally configured Ollama (default model `qwen2.5:7b`) |
+| Dashboard | Standalone HTML/JavaScript served by FastAPI |
+| Separate frontend shell | React 18, TypeScript, Vite, Tailwind CSS |
+| Tests | Pytest; `httpx` in development dependencies |
 
 ```text
 GAMIS/
-│
 ├── backend/
-│   ├── gamis/
-│   │   ├── agents/
-│   │   ├── aggregation/
-│   │   ├── api/
-│   │   ├── audit/
-│   │   ├── authority/
-│   │   ├── core/
-│   │   ├── evaluation/
-│   │   ├── evidence/
-│   │   ├── gateway/
-│   │   ├── llm/
-│   │   ├── schemas/
-│   │   ├── security/
-│   │   ├── storage/
-│   │   ├── tools/
-│   │   ├── cli.py
-│   │   └── runtime.py
-│   │
-│   ├── app/
-│   ├── seeds/
-│   ├── tests/
-│   ├── .env.example
-│   ├── pyproject.toml
-│   └── requirements.txt
-│
-├── frontend/
-│   ├── src/
-│   ├── package.json
-│   └── vite.config.ts
-│
-├── docs/
-│   ├── API.md
-│   ├── ARCHITECTURE.md
-│   ├── IMPLEMENTATION_STATUS.md
-│   ├── ROADMAP.md
-│   └── adr/
-│
-├── scripts/
-│   ├── run.ps1
-│   ├── start-api.ps1
-│   ├── build_source_zip.py
-│   └── generate_seeds.py
-│
-├── docker-compose.yml
-├── gamis_dashboard.html
-├── MANIFEST.json
-└── README.md
+│   ├── app/                 # FastAPI adapter
+│   ├── gamis/               # Runtime, agents, authority, gateway, evidence, audit
+│   ├── seeds/               # Generated synthetic scenarios
+│   ├── tests/               # Unit, integration, security and failure tests
+│   └── pyproject.toml
+├── docs/                    # API, status, architecture and decisions
+├── frontend/                # React shell, not the served dashboard
+├── scripts/                 # PowerShell launchers and data utilities
+├── gamis_dashboard.html     # Dashboard served at /
+└── docker-compose.yml       # PostgreSQL-only foundation, not runtime deployment
 ```
 
----
+The runtime uses SQLite; the PostgreSQL compose file is a separate foundation and is not required for the quick start.
 
-## 8. Installation and Local Setup
+## Quick start
 
-### Prerequisites
+Prerequisites: Python 3.12+, Git and PowerShell for the supplied launch scripts. Use mock mode to run without Ollama. The commands below start at the repository root on Windows.
 
-- Python 3.12
-- Git
-- Windows PowerShell (for the provided scripts)
-- Ollama (for local LLM inference)
-
-### Step 1: Clone the repository
-
-```bash
+```powershell
 git clone https://github.com/Saumiyav01/GAMIS.git
 cd GAMIS
-```
-
-### Step 2: Create a virtual environment
-
-```powershell
 py -3.12 -m venv .venv
-```
-
-Activate it:
-
-```powershell
 .\.venv\Scripts\Activate.ps1
-```
-
-### Step 3: Install backend dependencies
-
-```powershell
-python -m pip install --upgrade pip
-python -m pip install -e .\backend
-```
-
-### Step 4: Configure environment
-
-```powershell
+python -m pip install -e ".\backend[dev]"
 Copy-Item .\backend\.env.example .\backend\.env
-```
-
-Review the environment configuration before running the application.
-
-Never commit populated environment files, private keys or credentials.
-
----
-
-## 9. Running GAMIS
-
-### Option A: Mock Mode
-
-Mock mode enables deterministic local execution without requiring Ollama.
-
-```powershell
 .\scripts\run.ps1 mission submit --provider mock
 ```
 
-This mode is useful for:
-- Testing the mission lifecycle.
-- Demonstrating agent orchestration.
-- Testing governance workflows.
-- Validating evidence and receipt generation.
+The command prints JSON with a `mission_id`, worker statuses, counts and a report. Mock mode exercises control flow with generated synthetic records; it does not measure model quality. The PowerShell launchers load `backend/.env`. The CLI can also be invoked with `python -m gamis` after installation.
 
-Mock execution must not be represented as live LLM reasoning.
-
-### Option B: Local LLM Mode Using Ollama
-
-Install Ollama from:
-
-https://ollama.com/
-
-Start Ollama and download the configured model:
-
-```powershell
-ollama pull qwen2.5:7b
-```
-
-Verify available models:
-
-```powershell
-ollama list
-```
-
-Run a mission using the Ollama provider:
-
-```powershell
-.\scripts\run.ps1 mission submit --provider ollama
-```
-
-Live inference requires a running Ollama service and an available configured model.
-
-### Mission Inspection
-
-Check mission status:
+To inspect a completed mission:
 
 ```powershell
 .\scripts\run.ps1 mission status <mission_id>
-```
-
-View the investigation report:
-
-```powershell
 .\scripts\run.ps1 mission report <mission_id>
-```
-
-Inspect execution receipts:
-
-```powershell
 .\scripts\run.ps1 mission receipts <mission_id>
-```
-
-Inspect evidence:
-
-```powershell
 .\scripts\run.ps1 mission evidence <mission_id>
 ```
 
----
-
-## 10. Testing
-
-GAMIS includes unit, integration, security, scenario and failure-oriented tests.
-
-Run the backend test suite:
+To run the local API and dashboard, set `GAMIS_LLM_PROVIDER=mock` in `backend/.env`, then run:
 
 ```powershell
-cd backend
-python -m pytest tests -q
+.\scripts\start-api.ps1
 ```
 
-Run the Ollama provider tests:
+Open `http://127.0.0.1:8000/` for the dashboard or `/docs` for the generated API reference. The API is intended for loopback development and has no production authentication. See [API documentation](docs/API.md) for routes and configuration.
+
+For local model inference, install and start Ollama separately, pull `qwen2.5:7b`, and submit with `--provider ollama`. This path requires a reachable Ollama service and has not been validated with a live model in this environment.
+
+## Verification
+
+Run the backend suite after installing development dependencies:
 
 ```powershell
-python -m pytest tests/unit/test_ollama_provider.py -v
+python -m pytest backend\tests -q
 ```
 
-Run the P4/P5 integration tests:
+The repository contains unit, integration, security and failure tests. The recorded status in [implementation notes](docs/IMPLEMENTATION_STATUS.md) describes earlier Windows Python 3.12 validation, but does not give a consolidated count. In this documentation environment, tests could not run because `pytest` is not installed (`python3 -m pytest` reports `No module named pytest`). No live Ollama, Docker or frontend build result is claimed here.
 
-```powershell
-python -m pytest tests/integration/test_p4_p5_local.py -v
-```
+## Engineering decisions
 
-Run the audit ledger tests:
+- **Authority outside model output:** deterministic checks gate permissions even if a prompt or tool response contains hostile instructions.
+- **Signed, bounded assignments:** a worker's permitted scope and budget travel with its assignment and are checked at dispatch.
+- **Persistent local provenance:** receipts, evidence and hash-chained audit events make execution reviewable; verification is separate from report correctness.
+- **Conservative recovery:** checkpoints are cross-checked before resume. Failed READ work has a bounded retry; uncertain ACTION work is not automatically replayed.
 
-```powershell
-python -m pytest tests/unit/test_p2_audit_ledger.py -v
-```
+## Limitations
 
-Consult `docs/IMPLEMENTATION_STATUS.md` for the implementation status and recorded validation results.
+- The sample tools read generated synthetic data. No real incident detection, external connector or production action is demonstrated.
+- Development signing keys are unencrypted. P3 issuance and worker-directory services retain in-memory state; some accounting is reconstructed during authorized resume.
+- No authenticated human approval channel exists. ACTION is disabled in the sample registry and browser tool dispatch is unsupported.
+- Token use is estimated. Ollama failures surface as errors; mock output is not a fallback for live inference.
+- The API is unauthenticated and should be bound to loopback. Prompt injection may still affect analysis; deterministic controls aim to prevent it from expanding execution authority.
+- The standalone dashboard has API tests, but no browser validation is recorded. The React shell is not integrated.
 
----
+## Roadmap
 
-## 11. Current Demonstration
+| Area | Current state | Next step |
+|---|---|---|
+| Local governed runtime | Implemented for synthetic missions | Maintain tests and documentation |
+| Live model path | Provider implemented, live run unverified here | Validate against a local Ollama instance |
+| UI | HTML dashboard present; React shell separate | Browser validation and frontend integration |
+| Deployment and approval | Development-only API; ACTION disabled | Authentication, durable approval channel and deployment hardening |
+| Evaluation | Synthetic harness available | Reproducible model and performance measurements |
 
-The local mock-mode demonstration completed an investigation into suspicious network events.
+See the broader [phase roadmap](docs/ROADMAP.md); phase labels there reflect the original plan and differ from later implementation-status labels.
 
-**Mission objective:**
+## References and license
 
-Investigate suspicious network events and determine whether the available evidence supports a security incident.
+Project-specific design records are in [`docs/adr/`](docs/adr/) and the [implementation status](docs/IMPLEMENTATION_STATUS.md). Dependency and model documentation: [Python](https://docs.python.org/3.12/), [FastAPI](https://fastapi.tiangolo.com/), [Pydantic](https://docs.pydantic.dev/), [cryptography](https://cryptography.io/), [Ollama](https://ollama.com/), [React](https://react.dev/) and [Vite](https://vite.dev/).
 
-Reported execution:
-
-| Metric | Result |
-|---|---:|
-| Mission status | COMPLETE |
-| Worker reports | 3 |
-| Signed receipts | 6 |
-| Evidence items | 27 |
-| Mission confidence | 0.78 |
-
-### Investigation conclusion
-
-The synthetic records contained repeated failed login attempts followed by a successful login.
-
-The available evidence supported a possible security incident but did not establish real-world attribution, impact or completeness of the records.
-
-### Demonstrated capabilities
-
-- Three-worker mission execution.
-- Research, analysis and verification task separation.
-- Evidence collection.
-- Signed execution receipts.
-- Mission lifecycle completion.
-- Structured investigation reporting.
-
-**Demonstration limitation:** These results were obtained using synthetic data in mock mode. They do not establish live LLM performance or real-world incident detection.
-
----
-
-## 12. Known Limitations
-
-GAMIS is an evolving research and engineering prototype, not a production-certified security platform.
-
-The current implementation has documented limitations, including:
-
-- Development-key storage requires production-grade hardening.
-- Some P3 issuance and worker-directory state remains in-memory.
-- Token budgets are estimates.
-- A production authenticated human-approval channel is not yet implemented.
-- Production external tool connectors are not included.
-- Live Ollama execution must be independently validated in the deployment environment.
-
-See `docs/IMPLEMENTATION_STATUS.md` for the detailed status.
-
----
-
-## 13. Roadmap
-
-| Phase | Focus |
-|---|---|
-| P0 | Test harness and synthetic scenario foundation |
-| P1 | Typed schemas, cryptography and Authority Service |
-| P2 | Audit ledger and evidence storage |
-| P3 | Runtime authorization and governance |
-| P4 | Secure Tool Gateway |
-| P5 | Local multi-agent runtime and orchestration |
-| P6 | Evidence intelligence |
-| P7 | Resilience and recovery |
-
----
-
-## 14. Design Principles
-
-GAMIS is built around five principles:
-
-1. **Governance outside the LLM:** Models propose and reason; independent services authorize.
-2. **Least privilege:** Every worker operates within a bounded assignment.
-3. **Controlled execution:** Tool calls pass through mandatory authorization checks.
-4. **Evidence-backed conclusions:** Findings retain provenance and explicit limitations.
-5. **Verifiable accountability:** Assignments, receipts and audit events support execution traceability.
-
----
-
-## 15. Repository
-
-**GitHub:** https://github.com/Saumiyav01/GAMIS
-
-Contributions, technical feedback and research collaboration are welcome.
-
----
-
-## License
-
-No license has been specified yet. All rights are reserved by default unless a license is added to this repository.
-
----
-
-**GAMIS V4 — Governed autonomy with enforceable authority boundaries and verifiable execution.**
+No license file is present. Reuse rights have not been granted by this repository.
