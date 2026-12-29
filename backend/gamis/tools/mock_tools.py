@@ -26,7 +26,7 @@ class ActionDisabledError(Exception):
 class MockLogSearch:
     name = "log_search"
     kind = "READ"
-    _EXACT = ("host", "user", "src_ip", "event_type", "severity")
+    _EXACT = ("host", "user", "src_ip", "event_type", "severity", "source")
 
     def __init__(self, events: list[dict[str, Any]]):
         self._events = tuple(copy.deepcopy(e) for e in events)
@@ -35,7 +35,7 @@ class MockLogSearch:
     def __call__(self, request: dict[str, Any]) -> dict[str, Any]:
         self.call_log.append(copy.deepcopy(request))
         hits = [e for e in self._events
-                if all(request[k] == e[k] for k in self._EXACT if k in request)
+                if all(request[k] == e.get(k) for k in self._EXACT if k in request)
                 and (("contains" not in request) or request["contains"].lower() in e["message"].lower())]
         hits.sort(key=lambda e: (e["timestamp"], e["id"]))
         limit = int(request.get("limit", 50))

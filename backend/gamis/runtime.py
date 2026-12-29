@@ -6,7 +6,7 @@ import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from gamis.agents.orchestrator import MissionOrchestrator, MissionStore
 from gamis.agents.intelligence import EvidenceIntelligence
@@ -26,6 +26,7 @@ from gamis.llm.provider import LLMConfiguration, LLMError, LLMProvider, create_p
 from gamis.schemas.assignment import WorkerIdentity
 from gamis.schemas.common import Principal, PrincipalType
 from gamis.schemas.mission import MissionGrant, ScopeEntry
+from gamis.schemas.separation import CASE_TOOL_CALL_CAP, source_scope_entries, validate_source_split
 from gamis.schemas.policy import PolicyVersion
 from gamis.schemas.signature import SignedObjectType
 from gamis.security.deployment_keys import DeploymentKeyStore
@@ -151,7 +152,10 @@ class LocalRuntime:
             return request.arguments.get("indicator") == scope.get("indicator")
         return False
 
-    def create_grant(self, objective: str, host: str, indicator: str) -> MissionGrant:
+    def create_grant(self, objective: str, host: str, indicator: str,
+                     sources_by_role: Mapping[str, Sequence[str]] | None = None) -> MissionGrant:
+        if sources_by_role:
+            validate_source_split(sources_by_role, ROLE_TO_WORKER)
         now = self.clock()
         mission_id = f"MIS-{uuid.uuid4().hex[:12]}"
         grant_id = f"GRANT-{uuid.uuid4().hex[:12]}"
@@ -160,13 +164,14 @@ class LocalRuntime:
             "authorized_scope": [
                 ScopeEntry(resource_type="dataset", selector="synthetic-seeds").model_dump(mode="json"),
                 ScopeEntry(resource_type="host", selector=host).model_dump(mode="json"),
-                ScopeEntry(resource_type="indicator", selector=indicator).model_dump(mode="json")],
+                ScopeEntry(resource_type="indicator", selector=indicator).model_dump(mode="json"),
+                *(e.model_dump(mode="json") for e in source_scope_entries(sources_by_role or {}))],
             "permitted_roles": tuple(ROLE_TO_WORKER), "permitted_tools": ("log_search", "intel_lookup"),
             "permitted_operations": ({"tool_id": "log_search", "operation_id": "search", "permission_class": "READ"},
                                      {"tool_id": "intel_lookup", "operation_id": "lookup",
                                       "permission_class": "READ"}),
             "permitted_permission_classes": ("READ",), "maximum_worker_count": 3,
-            "global_resource_limits": {"max_tool_calls": 100, "max_wall_clock_seconds": 3600,
+            "global_resource_limits": {"max_tool_calls": CASE_TOOL_CALL_CAP, "max_wall_clock_seconds": 3600,
                                        "max_tokens": 100_000, "max_cost_units": 1000,
                                        "max_evidence_bytes": 1_000_000},
             "approval_requirements": (), "evidence_requirements": [{
@@ -184,9 +189,10 @@ class LocalRuntime:
         return grant
 
     def submit(self, objective: str = DEFAULT_OBJECTIVE, *, host: str = "web-01",
-               indicator: str = "203.0.113.50") -> Any:
+               indicator: str = "203.0.113.50",
+               sources_by_role: Mapping[str, Sequence[str]] | None = None) -> Any:
         self.validate_provider(self.configuration, self.provider)
-        grant = self.create_grant(objective, host, indicator)
+        grant = self.create_grant(objective, host, indicator, sources_by_role)
         return self.execute_grant(grant, objective, host=host, indicator=indicator,
                                   configuration=self.configuration, provider_instance=self.provider)
 

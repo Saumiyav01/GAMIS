@@ -15,6 +15,7 @@ from gamis.agents.supervisor import Supervisor
 from gamis.agents.workers import WorkerAgent
 from gamis.schemas.assignment import AgentAssignment
 from gamis.schemas.mission import MissionGrant
+from gamis.schemas.separation import is_source_scoped
 from gamis.security.digest import canonical_digest
 from gamis.storage.sqlite import append_only_triggers, connect, immediate_transaction
 
@@ -593,7 +594,7 @@ class MissionOrchestrator:
 
         ordered = tuple(reports[t.task_id] for t in plan.tasks if t.task_id in reports)
         followup: MissionTask | None = None
-        if (self.supervisor.should_request_followup(ordered)
+        if (not is_source_scoped(grant.authorized_scope) and self.supervisor.should_request_followup(ordered)
                 and not any(task.task_id == "followup-verification-gap" for task in plan.tasks)
                 and time.monotonic() - started < min(
                     self.mission_timeout, grant.global_resource_limits.max_wall_clock_seconds)):

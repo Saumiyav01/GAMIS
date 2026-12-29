@@ -13,6 +13,7 @@ from gamis.schemas.assignment import AgentAssignment
 from gamis.schemas.common import PermissionClass, Principal, PrincipalType
 from gamis.schemas.mission import MissionGrant
 from gamis.schemas.policy import ResourceLimits, StoppingCondition, ToolCallLimit
+from gamis.schemas.separation import WORKER_TOOL_CALL_CAP, is_source_scoped, permitted_sources, role_scope_entries
 
 Clock = Callable[[], datetime]
 
@@ -56,6 +57,14 @@ class Supervisor:
         tools = tuple(sorted({p.tool_id for p in operations}))
         if not tools or not operations:
             raise ValueError("mission grant has no supported READ operations for synthetic investigation")
+        if is_source_scoped(grant.authorized_scope) and not permitted_sources(grant.authorized_scope,
+                                                                               task.worker_role):
+            raise ValueError(f"role {task.worker_role} has no sources assigned in this source-scoped mission")
+        sources = permitted_sources(grant.authorized_scope, task.worker_role)
+        # Size the budget to the work (authority caps the SUM of assignment limits at the case ceiling of 8):
+        # one read per assigned source, else search + intel (follow-up re-check: search only). Never above 3.
+        calls = min(WORKER_TOOL_CALL_CAP, len(sources) if sources
+                    else 1 if task.task_id == "followup-verification-gap" else 2)
         assignment_id = f"ASG-{grant.mission_id}-{task.task_id}"
         proposal = AgentAssignment.model_validate({
             "assignment_id": assignment_id, "mission_id": grant.mission_id, "grant_id": grant.grant_id,
@@ -63,13 +72,13 @@ class Supervisor:
             "task_objective": task.objective, "task_description": f"{task.objective} Success criteria: "
                                                                   + "; ".join(task.success_criteria),
             "success_criteria": task.success_criteria, "permitted_tools": tools,
-            "authorized_scope": grant.authorized_scope,
+            "authorized_scope": role_scope_entries(grant.authorized_scope, task.worker_role),
             "permitted_operations": operations, "forbidden_actions": ("case_action", "all ACTION operations"),
             "permission_class": PermissionClass.READ,
-            "resource_limits": ResourceLimits(max_tool_calls=20, max_wall_clock_seconds=600,
+            "resource_limits": ResourceLimits(max_tool_calls=calls, max_wall_clock_seconds=600,
                                               max_tokens=8_000, max_cost_units=20,
                                               max_evidence_bytes=100_000),
-            "tool_call_limits": tuple(ToolCallLimit(tool_id=tool, max_calls=10) for tool in tools),
+            "tool_call_limits": tuple(ToolCallLimit(tool_id=tool, max_calls=calls) for tool in tools),
             "required_evidence": grant.evidence_requirements,
             "stopping_conditions": (StoppingCondition(condition_id="stop-budget",
                                                        condition_type="RESOURCE_EXHAUSTED",

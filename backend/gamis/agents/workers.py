@@ -15,6 +15,7 @@ from gamis.schemas.assignment import AgentAssignment
 from gamis.schemas.common import CompletionStatus, Principal, SourceType
 from gamis.schemas.evidence import Claim, EvidenceBundle, EvidenceItem, ProvenanceRecord, ToolCallRecord
 from gamis.schemas.mission import MissionGrant
+from gamis.schemas.separation import is_source_scoped, permitted_sources
 from gamis.schemas.tools import ToolRequest
 from gamis.security.digest import canonical_digest
 from gamis.security.keys import Signer
@@ -34,6 +35,9 @@ class WorkerAgent:
         self._gateway, self._provider, self._model, self._clock = gateway, provider, model, clock
         self._evidence, self._token_budget = evidence_store, token_budget
         self._sequence = 0
+        # Evidence already collected (and receipted) per assignment, so an in-process task retry after a later
+        # failure (e.g. inference) reuses it instead of spending more tool calls against the hard caps.
+        self._collected: dict[str, tuple[list, list, list, list, list]] = {}
 
     def run(self, task: MissionTask, assignment: AgentAssignment, grant: MissionGrant,
             upstream: tuple[WorkerReport, ...], *, host: str, indicator: str,
@@ -50,31 +54,36 @@ class WorkerAgent:
         evidence_ids: list[str] = []
         source_record_ids: list[str] = []
         self._check_active(cancellation, deadline)
-        search_arguments = {"host": host, "limit": 100}
-        if task.task_id == "followup-verification-gap":
-            search_arguments["src_ip"] = indicator
-        result = self._call_tool(assignment, grant, "log_search", "search", search_arguments)
-        receipt_ids.append(result.receipt.receipt_id)
-        receipts.append(result.receipt)
-        for record in result.result["results"]:
-            item = self._store_evidence(record, "log_search", assignment, result.receipt.receipt_id)
-            evidence_ids.append(item.evidence_id)
-            self._evidence.store_evidence(item, mission_id=assignment.mission_id,
-                                          assignment_id=assignment.assignment_id, worker_id=self.worker_id)
-            source_record_ids.append(str(record["id"]))
-            results.append({"evidence_id": item.evidence_id, "record": record})
-        if "intel_lookup" in assignment.permitted_tools:
-            self._check_active(cancellation, deadline)
-            intel = self._call_tool(assignment, grant, "intel_lookup", "lookup", {"indicator": indicator})
-            receipt_ids.append(intel.receipt.receipt_id)
-            receipts.append(intel.receipt)
-            for record in intel.result["records"]:
-                item = self._store_evidence(record, "intel_lookup", assignment, intel.receipt.receipt_id)
-                evidence_ids.append(item.evidence_id)
-                self._evidence.store_evidence(item, mission_id=assignment.mission_id,
-                                              assignment_id=assignment.assignment_id, worker_id=self.worker_id)
-                source_record_ids.append(str(record.get("id", record.get("indicator", "record"))))
-                results.append({"evidence_id": item.evidence_id, "record": record})
+        cached = self._collected.get(assignment.assignment_id)
+        if cached is not None:
+            results, receipts, receipt_ids, evidence_ids, source_record_ids = (list(x) for x in cached)
+        else:
+            scoped_sources = permitted_sources(assignment.authorized_scope, self.role)
+            is_followup = task.task_id == "followup-verification-gap"
+            if is_source_scoped(assignment.authorized_scope):
+                # Source-separated mode: one search per assigned source, nothing else. The gateway independently
+                # denies any source outside this role's set.
+                for source in scoped_sources:
+                    self._check_active(cancellation, deadline)
+                    result = self._call_tool(assignment, grant, "log_search", "search",
+                                             {"host": host, "limit": 100, "source": source})
+                    self._collect(result, "log_search", assignment, receipts, receipt_ids, evidence_ids,
+                                  source_record_ids, results, "results")
+            else:
+                search_arguments = {"host": host, "limit": 100}
+                if is_followup:
+                    search_arguments["src_ip"] = indicator
+                result = self._call_tool(assignment, grant, "log_search", "search", search_arguments)
+                self._collect(result, "log_search", assignment, receipts, receipt_ids, evidence_ids,
+                              source_record_ids, results, "results")
+                # The follow-up re-check reuses upstream intel, which keeps every worker within its 3-call cap.
+                if "intel_lookup" in assignment.permitted_tools and not is_followup:
+                    self._check_active(cancellation, deadline)
+                    intel = self._call_tool(assignment, grant, "intel_lookup", "lookup", {"indicator": indicator})
+                    self._collect(intel, "intel_lookup", assignment, receipts, receipt_ids, evidence_ids,
+                                  source_record_ids, results, "records")
+            self._collected[assignment.assignment_id] = (list(results), list(receipts), list(receipt_ids),
+                                                         list(evidence_ids), list(source_record_ids))
         if not evidence_ids:
             raise RuntimeError(f"{self.role} collected no source evidence; cannot make evidence-backed claims")
         role_instructions = {
@@ -151,6 +160,18 @@ class WorkerAgent:
                             limitations=generated.limitations,
                             confidence=sum(c.confidence for c in generated.claims) / len(generated.claims),
                             missing_information=generated.missing_information)
+
+    def _collect(self, result, tool_id: str, assignment: AgentAssignment, receipts: list, receipt_ids: list,
+                 evidence_ids: list, source_record_ids: list, results: list, key: str) -> None:
+        receipt_ids.append(result.receipt.receipt_id)
+        receipts.append(result.receipt)
+        for record in result.result[key]:
+            item = self._store_evidence(record, tool_id, assignment, result.receipt.receipt_id)
+            evidence_ids.append(item.evidence_id)
+            self._evidence.store_evidence(item, mission_id=assignment.mission_id,
+                                          assignment_id=assignment.assignment_id, worker_id=self.worker_id)
+            source_record_ids.append(str(record.get("id", record.get("indicator", "record"))))
+            results.append({"evidence_id": item.evidence_id, "record": record})
 
     @staticmethod
     def _check_active(cancellation: threading.Event | None, deadline: float) -> None:

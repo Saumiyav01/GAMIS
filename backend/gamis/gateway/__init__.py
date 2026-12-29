@@ -19,6 +19,7 @@ from gamis.gateway.approval import HumanApproval, HumanApprovalProvider
 from gamis.schemas.assignment import AgentAssignment
 from gamis.schemas.common import ApprovalType, ExecutionStatus, MissionState, PermissionClass, Principal
 from gamis.schemas.mission import MissionGrant
+from gamis.schemas.separation import WORKER_TOOL_CALL_CAP, is_source_scoped, permitted_sources
 from gamis.schemas.tools import ToolDefinition, ToolReceipt, ToolRequest
 from gamis.security.canonical import canonicalize
 from gamis.security.digest import canonical_digest
@@ -240,8 +241,8 @@ class GatewayStore:
                 raise BudgetExceeded("mission tool-call budget exhausted")
             if assignment_calls >= assignment.resource_limits.max_tool_calls:
                 raise BudgetExceeded("worker assignment tool-call budget exhausted")
-            if worker_calls >= assignment.resource_limits.max_tool_calls:
-                raise BudgetExceeded("worker mission-wide tool-call budget exhausted")
+            if worker_calls >= WORKER_TOOL_CALL_CAP:
+                raise BudgetExceeded(f"worker hard cap of {WORKER_TOOL_CALL_CAP} tool calls per case exhausted")
             if max(worker_tool_calls, 0 if tool_calls is None else tool_calls[0]) >= limit:
                 raise BudgetExceeded(f"tool-call budget exhausted for {request.tool_id}")
             self._conn.execute(
@@ -457,6 +458,7 @@ class SecureToolGateway:
         grant = grant.revalidate()
         self._authenticate(request, credential_signature)
         self._check_authorization(request, assignment, grant, now)
+        self._check_source_scope(request, assignment)
         if not self._scope_validator(request, assignment, grant):
             self._deny(request, "OUT_OF_SCOPE")
             raise AuthorizationDenied("request arguments do not resolve inside the authorized scope")
@@ -624,6 +626,18 @@ class SecureToolGateway:
         if request.requested_at > now + timedelta(seconds=30):
             self._deny(request, "REQUEST_FROM_FUTURE")
             raise AuthorizationDenied("request timestamp is in the future")
+
+    def _check_source_scope(self, request: ToolRequest, assignment: AgentAssignment) -> None:
+        """Deny (and audit) any log read outside the sources assigned to this worker's role."""
+        if request.tool_id != "log_search" or not is_source_scoped(assignment.authorized_scope):
+            return
+        source = request.arguments.get("source")
+        if source is None:
+            self._deny(request, "SOURCE_REQUIRED")
+            raise AuthorizationDenied("source-scoped assignment must name the source it reads")
+        if source not in permitted_sources(assignment.authorized_scope, assignment.worker_role):
+            self._deny(request, "SOURCE_OUT_OF_SCOPE")
+            raise AuthorizationDenied(f"source {source!r} is not assigned to role {assignment.worker_role}")
 
     def _audit_request(self, request: ToolRequest) -> None:
         if self._recorder is not None:
