@@ -28,6 +28,7 @@ from gamis.schemas.common import Principal, PrincipalType
 from gamis.schemas.mission import MissionGrant, ScopeEntry
 from gamis.schemas.policy import PolicyVersion
 from gamis.schemas.signature import SignedObjectType
+from gamis.security.deployment_keys import DeploymentKeyStore
 from gamis.security.dev_keys import DevKeyStore
 from gamis.security.keys import KeyManagementError
 from gamis.security.signing import SignatureVerificationError, verify_object
@@ -54,6 +55,9 @@ class LocalRuntime:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.clock = lambda: datetime.now(timezone.utc)
         self.configuration = configuration or LLMConfiguration.from_environment()
+        environment = os.getenv("GAMIS_ENV", "development").lower()
+        if environment == "production" and self.configuration.provider != "mock":
+            raise ValueError("the hosted demonstration requires GAMIS_LLM_PROVIDER=mock")
         self.provider = provider or create_provider(self.configuration)
         audit_path = self.state_dir / "audit.db"
         self.ledger = (SQLiteAuditLedger.open(audit_path, clock=self.clock) if audit_path.exists() else
@@ -62,9 +66,16 @@ class LocalRuntime:
                                                                 principal_type=PrincipalType.AUDIT_SERVICE),
                                                 clock=self.clock))
         self.recorder = AuditRecorder(self.ledger)
-        key_dir = Path(os.getenv("GAMIS_DEV_KEY_DIR", str(self.state_dir / "dev-keys")))
-        environment = os.getenv("GAMIS_ENV", "development")
-        self.keys = DevKeyStore(key_dir, environ={"GAMIS_ENV": environment, "GAMIS_DEV_KEY_DIR": str(key_dir)})
+        if environment == "production":
+            key_dir = Path(os.getenv("GAMIS_PRODUCTION_KEY_DIR", str(self.state_dir / "deployment-keys")))
+            self.keys = DeploymentKeyStore(key_dir, environ={
+                "GAMIS_ENV": environment,
+                "GAMIS_PRODUCTION_KEY_PASSWORD": os.getenv("GAMIS_PRODUCTION_KEY_PASSWORD", ""),
+            })
+        else:
+            key_dir = Path(os.getenv("GAMIS_DEV_KEY_DIR", str(self.state_dir / "dev-keys")))
+            self.keys = DevKeyStore(key_dir, environ={"GAMIS_ENV": environment,
+                                                      "GAMIS_DEV_KEY_DIR": str(key_dir)})
         start = self.clock()
         self.issuer_signer = self._signer(
             "mission-issuer", Principal(principal_id="issuer-local", principal_type=PrincipalType.MISSION_ISSUER),

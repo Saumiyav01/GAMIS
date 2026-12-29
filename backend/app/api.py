@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import os
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -149,17 +150,22 @@ def _report_dict(mission: dict[str, Any]) -> dict[str, Any]:
 
 
 def _budget_summary(ctx: APIContext, mission: dict[str, Any]) -> dict[str, Any]:
-    grant = ctx.runtime.mission_store.grant(mission["mission_id"])
+    grant = (ctx.runtime.mission_store.grant(mission["mission_id"])
+             if mission.get("grant_json") is not None else None)
     gateway_state = ctx.runtime.gateway_store.checkpoint_state(mission["mission_id"])
     calls = gateway_state["tool_usage"]
     evidence_usage = gateway_state["evidence_usage"]
+    try:
+        budget = ctx.runtime.mission_store.budget(mission["mission_id"])
+    except KeyError:
+        budget = {"tokens_used": None}
     return {
-        **ctx.runtime.mission_store.budget(mission["mission_id"]),
-        "tokens_limit": grant.global_resource_limits.max_tokens,
+        **budget,
+        "tokens_limit": None if grant is None else grant.global_resource_limits.max_tokens,
         "tool_calls_used": sum(row["calls"] for row in calls),
-        "tool_calls_limit": grant.global_resource_limits.max_tool_calls,
+        "tool_calls_limit": None if grant is None else grant.global_resource_limits.max_tool_calls,
         "evidence_bytes_used": sum(row["byte_count"] for row in evidence_usage),
-        "evidence_bytes_limit": grant.global_resource_limits.max_evidence_bytes,
+        "evidence_bytes_limit": None if grant is None else grant.global_resource_limits.max_evidence_bytes,
     }
 
 
@@ -187,6 +193,33 @@ def _summary(ctx: APIContext, mission: dict[str, Any]) -> dict[str, Any]:
 
 def _recovery(ctx: APIContext, mission: dict[str, Any]) -> dict[str, Any]:
     mission_id = mission["mission_id"]
+    if mission.get("grant_json") is None:
+        cancelled, cancel_reason = ctx.runtime.mission_store.cancel_requested(mission_id)
+        try:
+            checkpoint = ctx.runtime.mission_store.checkpoint_summary(mission_id)
+            checkpoints_verified = True
+        except ValueError:
+            checkpoint = {"count": None, "latest": None}
+            checkpoints_verified = False
+        latest = checkpoint["latest"]
+        gateway_state = ctx.runtime.gateway_store.checkpoint_state(mission_id)
+        with ctx.lock:
+            job = ctx.jobs.get(mission_id)
+            job_is_running = job is not None and job.status in {"QUEUED", "RUNNING"}
+        return {
+            "mission_id": mission_id, "resume_supported": False, "resume_eligible": False,
+            "cancel_requested": cancelled, "cancel_reason": cancel_reason,
+            "grant_state": None, "grant_expires_at": None,
+            "checkpoint_count": checkpoint["count"],
+            "latest_checkpoint": None if latest is None else {
+                "checkpoint_id": latest["checkpoint_id"], "sequence": latest["sequence"],
+                "digest": latest["digest"], "created_at": latest["created_at"],
+            },
+            "checkpoints_verified": checkpoints_verified, "job_is_running": job_is_running,
+            "uncertain_actions": [row for row in gateway_state["actions"] if row["state"] == "UNCERTAIN"],
+            "reconciliations": gateway_state["reconciliations"],
+            "unavailable_reason": "No persisted signed grant; recovery is disabled for this legacy mission.",
+        }
     grant = ctx.runtime.mission_store.grant(mission_id)
     status_record = ctx.runtime.grant_status.get(grant.grant_id)
     cancelled, cancel_reason = ctx.runtime.mission_store.cancel_requested(mission_id)
@@ -226,6 +259,11 @@ def _recovery(ctx: APIContext, mission: dict[str, Any]) -> dict[str, Any]:
 def _configuration(ctx: APIContext, payload: MissionSubmission) -> tuple[LLMConfiguration, Any]:
     base = ctx.runtime.configuration
     provider_name = payload.provider or base.provider
+    if os.getenv("GAMIS_ENV", "development").lower() == "production" and provider_name != "mock":
+        raise HTTPException(status_code=403, detail={
+            "code": "DEMO_PROVIDER_RESTRICTED",
+            "message": "The hosted demonstration is restricted to deterministic mock mode.",
+        })
     if provider_name not in {"ollama", "mock"}:
         raise HTTPException(status_code=422, detail={"code": "PROVIDER_UNSUPPORTED",
                                                      "message": "provider must be 'ollama' or 'mock'"})
@@ -252,7 +290,10 @@ def health(request: Request) -> dict[str, Any]:
     head = ctx.runtime.ledger.get_ledger_head()
     return {
         "status": "ok", "service": "GAMIS", "provider": ctx.runtime.configuration.provider,
-        "provider_endpoint": ctx.runtime.configuration.endpoint,
+        "provider_endpoint": (ctx.runtime.configuration.endpoint
+                              if ctx.runtime.configuration.provider == "ollama" else None),
+        "mock_mode": ctx.runtime.configuration.provider == "mock",
+        "action_enabled": False,
         "ledger_id": head.ledger_id, "ledger_sequence": head.sequence_number,
         "timestamp": ctx.runtime.clock().isoformat(),
     }
@@ -262,6 +303,12 @@ def health(request: Request) -> dict[str, Any]:
 def models(request: Request, provider: str | None = Query(default=None, pattern="^(ollama|mock)$")):
     ctx = context(request)
     base = ctx.runtime.configuration
+    if (os.getenv("GAMIS_ENV", "development").lower() == "production"
+            and provider is not None and provider != "mock"):
+        raise HTTPException(status_code=403, detail={
+            "code": "DEMO_PROVIDER_RESTRICTED",
+            "message": "The hosted demonstration is restricted to deterministic mock mode.",
+        })
     config = base
     if provider is not None:
         from dataclasses import replace

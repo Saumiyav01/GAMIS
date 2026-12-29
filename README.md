@@ -149,11 +149,14 @@ From the repository root in PowerShell, install as above, then:
 5. Inspect persisted worker tasks, Gateway receipts/decisions, evidence, reports, and ledger events in their
    corresponding dashboard pages. Mission resume/cancel are offered only through supported runtime checks.
 
-The API binds to loopback in the command above and is a local development interface, not an authenticated
-network service. It does not expose browser-triggered adapter calls, authority changes, approval decisions, or
-synthetic scenario simulation. Because this runtime has no persistent human approval queue and no GAMIS-backed
-evaluation runner, those dashboard capabilities are explicitly reported as unsupported. API schemas and route
-semantics are documented in [docs/API.md](docs/API.md).
+The API binds to loopback in the command above and is an unauthenticated local development interface; do not
+expose it directly to a network. The prepared Render demonstration adds a password login, signed HttpOnly
+session, request protections, persistent disk, and deterministic mock-only provider while preserving the same
+governed runtime. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for exact deployment steps and limitations.
+Neither runtime exposes browser-triggered adapter calls, authority changes, approval decisions, or synthetic
+scenario simulation. Because no persistent human approval queue or GAMIS-backed evaluation runner exists,
+those dashboard capabilities remain explicitly unsupported. API schemas and route semantics are documented in
+[docs/API.md](docs/API.md).
 
 ## Security and known limitations
 
@@ -166,8 +169,9 @@ semantics are documented in [docs/API.md](docs/API.md).
   reconciliation reference; reconciliation does not redispatch it.
 - The demo uses synthetic, in-memory tool adapters. It is not a production connector and has no real external
   action capability.
-- Development Ed25519 keys are persisted outside the source tree as unencrypted PEM files and are **not
-  production key management**. Use a protected signer/HSM before any real-world deployment.
+- Local development Ed25519 keys are persisted outside the source tree as unencrypted PEM files and are **not
+  production key management**. The hosted demo has a separate encrypted on-disk key store, but no HSM/KMS
+  integration; neither key store is suitable for real-world production authorization.
 - Mission status, gateway budgets/idempotency/actions, evidence, reports, and audit records persist in local
   SQLite. P3's assignment issuance ledger and worker directory remain in-memory; each CLI mission obtains a
   new grant, and the Gateway independently checks the persistent revocation status for every call.

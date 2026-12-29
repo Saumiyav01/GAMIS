@@ -1,7 +1,13 @@
-# GAMIS Local Dashboard API
+# GAMIS Dashboard API
 
 The FastAPI application is an adapter over one `LocalRuntime`; it does not duplicate or replace the Authority
 Service, Secure Tool Gateway, mission store, evidence store, or audit ledger. Run it on loopback only.
+
+The Render demonstration uses `GAMIS_ENV=production` and requires the configured dashboard login for every
+`/api/*` route except `/api/auth/login` and `/api/auth/session`. The dashboard uses an HttpOnly signed session
+cookie plus a CSRF header for state-changing requests. `/docs`, `/redoc`, and `/openapi.json` are also protected;
+`/health` remains public for platform health checks. See [DEPLOYMENT.md](DEPLOYMENT.md) for the Render setup and
+deployment limits. Local development with no dashboard credentials retains the unauthenticated loopback workflow.
 
 ## Start locally (PowerShell)
 
@@ -31,14 +37,22 @@ Terminal 1 (from the repository root):
 For code reload, run `.\scripts\start-api.ps1 -Reload`. If needed, run `ollama serve` in Terminal 2. Open
 `http://127.0.0.1:8000/` for the supplied dashboard and
 `http://127.0.0.1:8000/docs` for the generated OpenAPI reference. The dashboard uses the same-origin API by
-default. Its Connection page can point it to another local API URL. CORS is limited to loopback development
-origins and can be overridden with `GAMIS_CORS_ORIGINS` (comma-separated). Do not expose this unauthenticated
+default. Its Connection page can point it to another explicitly allowed API origin. CORS defaults to loopback
+development origins and can be configured with `GAMIS_CORS_ORIGINS` (comma-separated exact origins). Production
+defaults to no cross-origin origins; non-local origins must use HTTPS. Do not expose the unauthenticated local
 development API to a network.
 
 The API uses the existing runtime's environment configuration. A dashboard mission may select `ollama` or
 `mock`; Ollama models must be listed by that local Ollama server and are checked before a grant is created.
 The selected provider/model configuration is persisted with the mission so supported recovery uses the same
 configuration. Runtime state defaults to `$HOME\.gamis`; set `GAMIS_HOME` or `GAMIS_STATE_DIR` to change it.
+
+The dashboard's Safety Console shows live mission state, worker progress, and persisted tool/evidence budgets.
+Its emergency-stop control calls the existing mission cancellation route; it suspends the durable grant before
+stopping new executions. It is not an ESP32 connection endpoint. A physical device requires a separately
+authenticated device channel, and approval remains unavailable until an authenticated approval provider is
+integrated with the Gateway. Legacy mission rows without a persisted signed grant remain readable, but their
+budget limits are reported as unknown and recovery is disabled because authority cannot be reconstructed safely.
 
 ## Routes
 
@@ -54,6 +68,9 @@ providers return 503; unsupported features return 501.
 | Method and path | Behavior |
 |---|---|
 | `GET /health` | API status, selected provider, and audit-ledger head (not a ledger verification). |
+| `POST /api/auth/login` | Checks the configured demo username/password and sets an HttpOnly session cookie; available only when authentication is configured. |
+| `GET /api/auth/session` | Reports whether authentication is required and whether the current cookie is valid; returns the CSRF token for a valid session. |
+| `POST /api/auth/logout` | Clears the current session cookie; requires an authenticated session and CSRF header when authentication is enabled. |
 | `GET /api/models?provider=mock\|ollama` | Locally available models and configured per-role selection. Ollama connectivity failures return 503. |
 | `GET /api/missions` | Persisted mission summaries, progress, evidence/receipt counts, and token/tool/evidence budgets. |
 | `POST /api/missions` | Accepts `{ "objective": "...", "provider": "mock" }`; provider and available model selections are optional. Returns 202 and a persisted mission/grant ID. Scope, permissions, and budgets are fixed by the runtime, not request fields. |
@@ -87,3 +104,7 @@ adapter access.
 
 The runtime currently provides only synthetic in-memory tools, no durable approval queue, and no evaluation
 scenario execution service. These are reported as unsupported rather than simulated.
+
+The hosted demonstration restricts mission submissions and model listing to the configured deterministic mock
+provider. The request-size limit is 64 KiB; mission creation, resume, login, model listing, evidence listing,
+and ledger verification have per-process rate limits.

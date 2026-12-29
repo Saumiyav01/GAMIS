@@ -91,6 +91,9 @@ def test_mock_mission_api_integration_and_dashboard_contract(api_client):
     assert "/api/models?provider=" in dashboard.text
     assert "const DEMO" not in dashboard.text
     assert "simulate(" not in dashboard.text
+    assert "Safety Console" in dashboard.text
+    assert "Emergency stop mission" in dashboard.text
+    assert "Approval service is not configured" in dashboard.text
 
 
 def test_browser_cannot_change_authority_or_execute_gateway_requests(api_client):
@@ -129,6 +132,29 @@ def test_mission_cancellation_uses_runtime_and_blocks_resume(api_client):
     assert recovery["resume_eligible"] is False
     resume = client.post(f"/api/missions/{grant.mission_id}/resume")
     assert resume.status_code == 409
+
+
+def test_legacy_mission_without_persisted_grant_remains_readable(api_client):
+    client, runtime = api_client
+    grant = runtime.create_grant(DEFAULT_OBJECTIVE, "web-01", "203.0.113.50")
+    runtime.mission_store.create(grant, DEFAULT_OBJECTIVE, runtime.clock())
+    runtime.mission_store._conn.execute(
+        "UPDATE missions SET grant_json=NULL WHERE mission_id=?", (grant.mission_id,))
+
+    missions = client.get("/api/missions")
+    assert missions.status_code == 200, missions.text
+    summary = missions.json()["missions"][0]
+    assert summary["mission_id"] == grant.mission_id
+    assert summary["budgets"]["tokens_used"] == 0
+    assert summary["budgets"]["tokens_limit"] is None
+    assert summary["budgets"]["tool_calls_limit"] is None
+
+    detail = client.get(f"/api/missions/{grant.mission_id}")
+    assert detail.status_code == 200, detail.text
+    recovery = client.get(f"/api/missions/{grant.mission_id}/recovery")
+    assert recovery.status_code == 200, recovery.text
+    assert recovery.json()["resume_supported"] is False
+    assert recovery.json()["resume_eligible"] is False
 
 
 def test_ollama_unavailable_is_reported_without_creating_a_mission(tmp_path, monkeypatch):
