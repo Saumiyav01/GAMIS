@@ -49,6 +49,29 @@ class Supervisor:
             raise ValueError("Analysis and Verification tasks must depend on their preceding worker findings")
         return plan
 
+    @staticmethod
+    def prune_unassigned_roles(plan: MissionPlan, grant: MissionGrant) -> MissionPlan:
+        """Drop tasks whose role has no sources in a source-scoped grant: they get no assignment and no calls.
+
+        Dependencies on a dropped task are replaced by that task's own (already resolved) dependencies, so the
+        remaining plan stays ordered. Unscoped (legacy) grants are returned unchanged.
+        """
+        if not is_source_scoped(grant.authorized_scope):
+            return plan
+        dropped = {t.task_id for t in plan.tasks if not permitted_sources(grant.authorized_scope, t.worker_role)}
+        if not dropped:
+            return plan
+        resolved: dict[str, tuple[str, ...]] = {}
+        kept = []
+        for task in plan.tasks:
+            deps = tuple(dict.fromkeys(x for d in task.depends_on for x in (resolved[d] if d in dropped else (d,))))
+            resolved[task.task_id] = deps
+            if task.task_id not in dropped:
+                kept.append(task.model_copy(update={"depends_on": deps}))
+        if not kept:
+            raise ValueError("source-scoped mission assigns sources to no role")
+        return MissionPlan(tasks=tuple(kept))
+
     def issue_assignment(self, task: MissionTask, grant: MissionGrant) -> AgentAssignment:
         """Convert an LLM task into a fixed READ-only proposal; Authority alone signs it."""
         now = self._clock()

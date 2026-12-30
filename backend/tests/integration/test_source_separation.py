@@ -117,3 +117,27 @@ def test_legacy_mission_stays_within_caps(runtime):
     assert report.status == "complete"
     assert report.receipt_count <= CASE_TOOL_CALL_CAP
     assert all(len(w.receipt_ids) <= WORKER_TOOL_CALL_CAP for w in report.worker_reports)
+
+
+def test_roles_without_sources_are_pruned_with_dependencies_rewired(runtime):
+    grant = runtime.create_grant("x", HOST, INDICATOR, {"responder": ("chg",)})
+    supervisor = runtime._orchestrator(grant).supervisor
+    plan = supervisor.decompose("Assess the login.")
+    pruned = supervisor.prune_unassigned_roles(plan, grant)
+    assert [t.worker_role for t in pruned.tasks] == ["responder"] and pruned.tasks[0].depends_on == ()
+    with pytest.raises(ValueError, match="no sources assigned"):  # direct issue for an empty role is still refused
+        supervisor.issue_assignment(plan.tasks[0], grant)
+    # a full 3-role split and a legacy (unscoped) grant are left untouched
+    full = runtime.create_grant("x", HOST, INDICATOR, ENG07_SOURCES_BY_ROLE)
+    assert supervisor.prune_unassigned_roles(plan, full) == plan
+    assert supervisor.prune_unassigned_roles(plan, runtime.create_grant("x", HOST, INDICATOR)) == plan
+
+
+def test_pruned_mission_still_denies_out_of_scope_sources(runtime):
+    grant = runtime.create_grant("x", HOST, INDICATOR, {"responder": ("chg",)})
+    worker, assignment = _issue(runtime, grant, "responder")
+    assert assignment.resource_limits.max_tool_calls == 1
+    with pytest.raises(AuthorizationDenied, match="not assigned"):
+        worker._call_tool(assignment, grant, "log_search", "search", {"host": HOST, "source": "idp"})
+    with pytest.raises(AuthorizationDenied, match="must name the source"):
+        worker._call_tool(assignment, grant, "log_search", "search", {"host": HOST})

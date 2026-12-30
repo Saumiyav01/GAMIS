@@ -360,7 +360,7 @@ class MissionOrchestrator:
         started = time.monotonic()
         try:
             self._checkpoint(grant)
-            plan = self.supervisor.decompose(objective)
+            plan = self.supervisor.prune_unassigned_roles(self.supervisor.decompose(objective), grant)
             self.store.save_plan(grant.mission_id, plan)
             for task in plan.tasks:
                 self.store.add_task(grant.mission_id, task, self.clock())
