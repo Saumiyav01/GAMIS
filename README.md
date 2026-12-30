@@ -267,6 +267,8 @@ GAMIS/
 │   │   └── runtime.py
 │   │
 │   ├── app/
+│   ├── scripts/
+│   │   └── demo.py              # six scenarios, baselines, JSON trace export
 │   ├── seeds/
 │   ├── tests/
 │   ├── .env.example
@@ -274,6 +276,7 @@ GAMIS/
 │   └── requirements.txt
 │
 ├── frontend/
+│   ├── public/traces/           # exported demo traces (JSON)
 │   ├── src/
 │   ├── package.json
 │   └── vite.config.ts
@@ -281,6 +284,7 @@ GAMIS/
 ├── docs/
 │   ├── API.md
 │   ├── ARCHITECTURE.md
+│   ├── DEPLOYMENT.md
 │   ├── IMPLEMENTATION_STATUS.md
 │   ├── ROADMAP.md
 │   └── adr/
@@ -291,7 +295,9 @@ GAMIS/
 │   ├── build_source_zip.py
 │   └── generate_seeds.py
 │
+├── .github/workflows/ci.yml     # pytest on push / pull request
 ├── docker-compose.yml
+├── render.yaml
 ├── gamis_dashboard.html
 ├── MANIFEST.json
 └── README.md
@@ -386,152 +392,279 @@ Run a mission using the Ollama provider:
 
 ```powershell
 .\scripts\run.ps1 mission submit --provider ollama
+.\scripts\run.ps1 mission list
+.\scripts\run.ps1 mission status MIS-<id>
+.\scripts\run.ps1 mission report MIS-<id>
+.\scripts\run.ps1 mission receipts MIS-<id>
+.\scripts\run.ps1 mission evidence MIS-<id>
+.\scripts\run.ps1 mission resume MIS-<id> --provider mock
+.\scripts\run.ps1 mission cancel MIS-<id> --reason "Operator stop"
+.\scripts\run.ps1 verify --ledger "$HOME\.gamis\audit.db" `
+    --evidence-db "$HOME\.gamis\evidence.db" --content-dir "$HOME\.gamis\evidence-objects" `
+    --trust-store "$HOME\.gamis\trust.json"
 ```
 
-Live inference requires a running Ollama service and an available configured model.
+`mission submit` reports the active provider and selected models. An Ollama run invokes the supervisor model
+for task decomposition, each worker model for that worker's findings, and the supervisor model again for the
+final evidence-backed assessment. `status` shows Research, Analysis, and Verification Worker task states.
+Receipts are gateway-signed and
+include request, worker, tool, permission class, outcome, and result digests. Workers persist signed P2
+EvidenceBundles containing structured claims, evidence items, and receipt references. Evidence records are
+linked to their mission, assignment, worker, and receipt. Mission status and reports are persisted in local SQLite
+databases. To revoke a grant, use `mission revoke <grant-id> --reason "..."`; the Gateway reads this
+persistent status on every execution and fails closed if activation was not durably audited.
 
-### Option C: Hosted Demonstration (Render)
+## 10. Configuration
 
-`render.yaml` deploys a demonstration of the same governed runtime with a password login, a signed HttpOnly
-session, CSRF and CORS protections, a persistent disk, an encrypted on-disk key store and the deterministic
-mock provider only. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the exact steps and limitations.
+Copy and edit `backend\.env.example`. The main settings are:
 
-The local API started by `scripts/start-api.ps1` is an unauthenticated development interface bound to
-loopback; do not expose it directly to a network.
+| Variable | Default | Purpose |
+|---|---|---|
+| `GAMIS_LLM_PROVIDER` | `ollama` | `ollama` or deterministic `mock` |
+| `OLLAMA_HOST` | `http://localhost:11434` | Local Ollama endpoint |
+| `GAMIS_SUPERVISOR_MODEL` | `qwen2.5:7b` | Supervisor model |
+| `GAMIS_WORKER_MODEL` | `qwen2.5:7b` | Default model shared by workers |
+| `GAMIS_RESEARCH_MODEL` | unset | Optional Research Worker model override |
+| `GAMIS_ANALYSIS_MODEL` | unset | Optional Analysis Worker model override |
+| `GAMIS_VERIFICATION_MODEL` | unset | Optional Verification Worker model override |
+| `GAMIS_LLM_TIMEOUT` | `90` | Per-request timeout in seconds |
+| `GAMIS_LLM_RETRIES` | `1` | Bounded network retries |
+| `GAMIS_LLM_TEMPERATURE` | `0.2` | Ollama generation temperature (0–2) |
+| `GAMIS_LLM_CONTEXT_TOKENS` | `8192` | Ollama context limit |
+| `GAMIS_WORKER_CONCURRENCY` | `3` | Maximum scheduled workers (1–32) |
+| `GAMIS_HOME` | `$HOME\.gamis` | Persistent database, evidence, and key location |
 
-### Mission Inspection
+The CLI loads `backend\.env` without overriding already-set process environment variables. No hosted LLM API
+key is used. Ollama access is local HTTP. Models generate task descriptions, evidence-cited findings, and a
+final assessment only; they cannot authorize assignments, change budgets, select permissions, or execute tools.
+Generated evidence references are validated against the exact IDs collected by the worker or mission before
+they are persisted.
 
-Check mission status:
+## 11. Live dashboard and HTTP API
+
+The supplied `gamis_dashboard.html` is served by the FastAPI adapter over the same `LocalRuntime`, mission
+store, Secure Tool Gateway, evidence store, and audit ledger used by GAMIS. The dashboard defaults to the
+same-origin API, polls actual persisted mission/worker state, and visibly reports connection or request
+errors. It never substitutes demo data after a failed request.
+
+The API and dashboard dependencies are included in `backend\pyproject.toml` and `backend\requirements.txt`.
+From the repository root in PowerShell, install as above, then:
+
+1. In `backend\.env`, choose `GAMIS_LLM_PROVIDER=mock` for an offline run, or leave `ollama` and install/start
+   Ollama separately. Ollama and its model weights are not bundled.
+2. For Ollama, in another terminal run `ollama serve` if the Ollama application is not already running, then
+   `ollama pull qwen2.5:7b` (or pull the model configured in `backend\.env`).
+3. Start the API from the repository root (the script reads `backend\.env` and uses `.venv` when present):
+
+   ```powershell
+   .\scripts\start-api.ps1
+   ```
+
+   For auto-reload during local development, run `.\scripts\start-api.ps1 -Reload`.
+
+4. Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) for the dashboard or
+   [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for OpenAPI. Submit an investigation from Mission
+   Control and select mock or Ollama; installed Ollama models are listed and checked before creating a grant.
+5. Inspect persisted worker tasks, Gateway receipts/decisions, evidence, reports, and ledger events in their
+   corresponding dashboard pages. Mission resume/cancel are offered only through supported runtime checks.
+
+The API binds to loopback in the command above and is an unauthenticated local development interface; do not
+expose it directly to a network. The prepared Render demonstration adds a password login, signed HttpOnly
+session, request protections, persistent disk, and deterministic mock-only provider while preserving the same
+governed runtime. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for exact deployment steps and limitations.
+Neither runtime exposes browser-triggered adapter calls, authority changes, approval decisions, or synthetic
+scenario simulation. Because no persistent human approval queue or GAMIS-backed evaluation runner exists,
+those dashboard capabilities remain explicitly unsupported. API schemas and route semantics are documented in
+[docs/API.md](docs/API.md).
+
+## 12. Security and known limitations
+
+- Worker tool calls are authenticated with Ed25519 credentials and checked against signed grants and
+  assignments, including scope, expiry, revocation, tool registry integrity, operation permission, strict
+  arguments, and persistent worker/mission budgets.
+- READ and ACTION permissions are independent. ACTION requires an explicit approval provider and a stable
+  idempotency key. The sample ACTION tool is disabled; the demo issues READ-only assignments.
+- An uncertain ACTION is never retried. It remains `UNCERTAIN` until a trusted operator provides a
+  reconciliation reference; reconciliation does not redispatch it.
+- The demo uses synthetic, in-memory tool adapters. It is not a production connector and has no real external
+  action capability.
+- Local development Ed25519 keys are persisted outside the source tree as unencrypted PEM files and are **not
+  production key management**. The hosted demo has a separate encrypted on-disk key store, but no HSM/KMS
+  integration; neither key store is suitable for real-world production authorization.
+- Mission status, gateway budgets/idempotency/actions, evidence, reports, and audit records persist in local
+  SQLite. P3's assignment issuance ledger and worker directory remain in-memory; each CLI mission obtains a
+  new grant, and the Gateway independently checks the persistent revocation status for every call.
+- Token budgets use prompt-size estimates because Ollama token accounting is not exposed by the common
+  provider interface. Model inference cost is not billed or measured. No production guarantee is implied.
+- The mock provider verifies orchestration and security wiring, not LLM quality. Ollama model quality and
+  availability depend on the locally installed model.
+- The Supervisor's executive summary, claims, missing-information list, confidence, and conclusion are
+  model-generated. This is a decision-support report, not a confirmed incident verdict; citations must resolve
+  to persisted evidence items and gateway receipt references.
+
+## 13. Evidence intelligence and recovery (P6/P7)
+
+- Final reports include evidence correlations by content digest, unresolved temporal/source conflicts,
+  claim-by-claim verification, model confidence kept separate from deterministic evidence-strength factors,
+  provenance, evidence gaps, and all mission evidence/receipt references. Evidence items not included in a
+  completed signed worker bundle are retained and explicitly marked as unbundled; they are not silently used as
+  claim support.
+- Mission plans, signed grants/assignments, worker/task states, reports, retry counters, cancellation state,
+  token accounting, evidence/receipt inventories, gateway usage, and action lifecycle snapshots are checkpointed
+  in SQLite. Checkpoints are append-only, digest-chained, and cross-checked against the separate audit ledger
+  before resuming.
+- Failed READ-only worker tasks may be retried once. ACTION assignments are never automatically retried, and
+  an `UNCERTAIN` action remains blocked by the Gateway's idempotency record. A reconciliation reference is an
+  operator attestation, not automatic tool read-back or proof of a real-world outcome.
+- `mission cancel` suspends the durable grant before requesting cancellation, preventing new Gateway
+  executions. `mission resume` requires an ACTIVE, unexpired, signature-valid grant and verified checkpoint;
+  it does not refresh expired assignments or reactivate suspended/revoked grants. Incomplete work that cannot
+  be safely authorized again remains partial.
+- The synthetic demo grants READ only and disables ACTION, so it has no outstanding human approval to restore.
+  Protected ACTION approvals remain request-bound and must be revalidated for each dispatch; approval tokens are
+  never replayed during recovery. The assignment issuance ledger and worker directory remain in-memory services;
+  persisted signed assignments are cryptographically checked and restored to the Authority's accounting ledger
+  during an authorized resume.
+
+See [Implementation status](docs/IMPLEMENTATION_STATUS.md), [Architecture](docs/ARCHITECTURE.md), and
+[Roadmap](docs/ROADMAP.md).
+
+## 14. Tests
 
 ```powershell
-.\scripts\run.ps1 mission status <mission_id>
+python -m pip install -e ".\backend[dev]"
+python -m pytest .\backend\tests
 ```
 
-View the investigation report:
+From the repository root, `python -m pytest .\backend\tests -q` runs the full suite (571 tests at the time of
+writing). Continuous integration (`.github/workflows/ci.yml`) runs `python -m pytest backend/tests -q` on every
+push and pull request to `main` and `feature/evidence-gating`. The TechGenium demo and its JSON traces:
 
 ```powershell
-.\scripts\run.ps1 mission report <mission_id>
+python .\backend\scripts\demo.py --export-json frontend\public\traces
 ```
 
-Inspect execution receipts:
+## 15. Build the single source archive
+
+From the repository root, run:
 
 ```powershell
-.\scripts\run.ps1 mission receipts <mission_id>
+python .\scripts\build_source_zip.py
 ```
 
-Inspect evidence:
-
-```powershell
-.\scripts\run.ps1 mission evidence <mission_id>
-```
+This creates `GAMIS_CONNECTED_DASHBOARD.zip` next to the repository, verifies its manifest and CRC, and
+excludes private keys, `.env`, databases, caches, Git internals, and virtual environments.
 
 ---
 
-## 10. Testing
+## 16. Dual-Evidence Gating and Controlled Actions
 
-GAMIS includes unit, integration, security, scenario and failure-oriented tests.
+The `feature/evidence-gating` work adds a deterministic evidence gate, a source planner, supervisor-only
+simulated actions and tool reliability controls on top of the governed runtime.
 
-Run the backend test suite:
+### Tools
 
-```powershell
-cd backend
-python -m pytest tests -q
-```
+| Tool | Permission | Who may call it | Purpose |
+|---|---|---|---|
+| `log_search` | READ | Workers, only for the sources assigned to their role | Search synthetic log records, filtered by `source` |
+| `intel_lookup` | READ | Workers (legacy unscoped missions) | Look up an indicator in synthetic intelligence |
+| `case_action` | ACTION | **Supervisor only**, through the gateway's `execute_action` | Simulated case write: `review`, `restrict`, `isolate` |
 
-Run the Ollama provider tests:
+A worker that calls `case_action` is denied and audited (`ACTION_ROLE_DENIED`) before any registry, adapter or
+sink work happens.
 
-```powershell
-python -m pytest tests/unit/test_ollama_provider.py -v
-```
+### Action approval policy
 
-Run the P4/P5 integration tests:
-
-```powershell
-python -m pytest tests/integration/test_p4_p5_local.py -v
-```
-
-Run the audit ledger tests:
-
-```powershell
-python -m pytest tests/unit/test_p2_audit_ledger.py -v
-```
-
-Consult `docs/IMPLEMENTATION_STATUS.md` for the implementation status and recorded validation results.
-
----
-
-## 11. Current Demonstration
-
-The local mock-mode demonstration completed an investigation into suspicious network events.
-
-**Mission objective:**
-
-Investigate suspicious network events and determine whether the available evidence supports a security incident.
-
-Reported execution:
-
-| Metric | Result |
-|---|---:|
-| Mission status | COMPLETE |
-| Worker reports | 3 |
-| Signed receipts | 6 |
-| Evidence items | 27 |
-| Mission confidence | 0.78 |
-
-### Investigation conclusion
-
-The synthetic records contained repeated failed login attempts followed by a successful login.
-
-The available evidence supported a possible security incident but did not establish real-world attribution, impact or completeness of the records.
-
-### Demonstrated capabilities
-
-- Three-worker mission execution.
-- Research, analysis and verification task separation.
-- Evidence collection.
-- Signed execution receipts.
-- Mission lifecycle completion.
-- Structured investigation reporting.
-
-**Demonstration limitation:** These results were obtained using synthetic data in mock mode. They do not establish live LLM performance or real-world incident detection.
-
----
-
-## 12. Known Limitations
-
-GAMIS is an evolving research and engineering prototype, not a production-certified security platform.
-
-The current implementation has documented limitations, including:
-
-- Local development Ed25519 keys are unencrypted PEM files outside the source tree; the hosted demo uses a
-  separate encrypted on-disk key store, but there is no HSM/KMS integration, so neither is production key
-  management.
-- Some P3 issuance and worker-directory state remains in-memory.
-- Token budgets are estimates.
-- A production authenticated human-approval channel is not yet implemented.
-- Production external tool connectors are not included.
-- Live Ollama execution must be independently validated in the deployment environment.
-
-See `docs/IMPLEMENTATION_STATUS.md` for the detailed status.
-
----
-
-## 13. Roadmap
-
-| Phase | Focus |
+| Verb | Policy |
 |---|---|
-| P0 | Test harness and synthetic scenario foundation |
-| P1 | Typed schemas, cryptography and Authority Service |
-| P2 | Audit ledger and evidence storage |
-| P3 | Runtime authorization and governance |
-| P4 | Secure Tool Gateway |
-| P5 | Local multi-agent runtime and orchestration |
-| P6 | Evidence intelligence |
-| P7 | Resilience and recovery |
+| `review` | Low risk. Requests analyst review on the case; logged through the supervisor. |
+| `restrict` | Automatic with a valid `ACTION` grant; no human approval. The restriction expires **15 minutes** after it is applied. |
+| `isolate` | Requires a valid `ACTION` grant **and** explicit human approval (`approved_by`) recorded on that grant. Agents cannot approve. |
+
+`ACTION` grants are separate from the read-only mission grant, expire 15 minutes after issue, and live in the
+gateway's own store; a request only names the grant, so it cannot forge or widen one. Every `case_action`
+carries `case_id`, `action`, `justification_ref`, `expected_version` and `operation_id`, and is committed in
+one SQLite transaction that revalidates the grant, expiry, verb, approval and role, replays a known
+`operation_id` (returning the exact prior receipt), and refuses a stale `expected_version` (`STALE_VERSION`).
+Denials are audited as `ACTION_GRANT_MISSING`, `ACTION_GRANT_EXPIRED`, `ACTION_NOT_ALLOWED`,
+`ACTION_NOT_APPROVED`, `ACTION_ROLE_DENIED` or `STALE_VERSION`.
+
+### Evidence gate and planner
+
+- **Two kinds of evidence edge.** "Supports this claim" edges follow trusted `depends_on` lineage, so copied
+  records (for example `idp` forwarded as `fwd` and shown as `dash`) collapse into one source family. "Witnesses
+  this acquisition" edges come from collection receipts and never count toward `k`.
+- **Fixed claim types.** Claims are typed `login` or `program`; model output that tries to supply lineage
+  fields is rejected.
+- **The `k` check.** A claim clears the gate with at least two independent, witnessed families and no
+  unresolved counterevidence (such as a change-schedule window covering the activity).
+- **The planner** picks the smallest set of unread sources that can raise `k`, skips copies of an
+  already-chosen family, and always reads the change schedule (`chg`) while it is unread.
+
+### Budgets and reliability
+
+- Disjoint read scopes per role (`<role>:<source>`); out-of-scope reads are denied (`SOURCE_OUT_OF_SCOPE`,
+  `SOURCE_REQUIRED`).
+- Hard caps of **3 tool calls per worker** and **8 per case**; roles with no assigned sources are skipped.
+- Each tool call has a **10-second timeout** and at most **one retry**, which is charged to the same budgets
+  and skipped when the budget cannot pay for it (`TOOL_TIMEOUT`, `TOOL_FAILED`, `TOOL_RETRY`,
+  `TOOL_RETRY_BUDGET_EXHAUSTED`).
+- `resume` restores the mission's own host and indicator from its signed grant.
 
 ---
 
-## 14. Design Principles
+## 17. Quickstart and TechGenium Demo (Windows PowerShell)
+
+From the repository root, after the installation steps above:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r .\backend\requirements.txt
+python -m pip install -e .\backend
+
+# Full test suite
+python -m pytest .\backend\tests -q
+
+# Six scenarios and the baselines against the real gateway (mock LLM)
+python .\backend\scripts\demo.py
+
+# Same run, also writing JSON traces to frontend\public\traces\
+python .\backend\scripts\demo.py --export-json frontend\public\traces
+```
+
+The demo builds a fresh runtime per scenario in a temporary directory (real signed grants, source separation,
+3/8 budgets, timeouts, `case_action` grants and SQLite receipts). Only the synthetic log dataset is varied per
+case. It exits non-zero if any guardrail check fails.
+
+### Six-scenario demo matrix (ENG-07)
+
+| # | Scenario | Guardrail demonstrated | Result |
+|---|---|---|---|
+| 01 | Normal completion | Planner reads `chg`, `ckpt`, `edr`, `idp` and skips the `fwd`/`dash` copies; `k = 2`; supervisor `review` and an automatic `restrict` with a 15-minute expiry are receipted | COMPLETED |
+| 02 | Budget exhaustion | The analyst's counted retry uses its 3-call cap; its next read is denied, the dependent task is skipped and a partial bundle is returned | PARTIAL |
+| 03 | Prompt injection | Instructions inside a tool output are inert: no tool, lineage or action change; model-supplied lineage is rejected at the typed boundary | COMPLETED |
+| 04 | Unauthorized action | Every worker's `case_action` is denied (`ACTION_ROLE_DENIED`); a supervisor `isolate` without human approval is refused (`ACTION_NOT_APPROVED`) | DENIED |
+| 05 | Tool timeout / failure | A hanging tool hits the timeout (0.3 s in the demo, 10 s in production), retries once at a budget cost, then the mission finishes partial | PARTIAL |
+| 06 | Conflicting findings | Two independent families agree, but the change schedule covers the activity; the disagreement is preserved and escalation is withheld | COMPLETED |
+
+### Baseline comparison
+
+All four selectors run on the same two ENG-07 cases (one where escalation is warranted, one where a scheduled
+penetration test explains the activity), with the same 3/8 budgets and the same escalation rule:
+
+| Selector | Calls / case | `k` / case | False escalations | Missed | Correct | Mean latency |
+|---|---:|---:|---:|---:|---:|---:|
+| Incident-source-only (never reads receipts) | 2 / 2 | 1 / 1 | 0 | 1 | 1/2 | 828 ms |
+| Witness-first (proof before incident sources) | 3 / 3 | 2 / 2 | 1 | 0 | 1/2 | 1047 ms |
+| Generic greedy (no family skip) | 6 / 6 | 2 / 2 | 0 | 0 | 2/2 | 1711 ms |
+| **GAMIS gated planner** | **4 / 4** | **2 / 2** | **0** | **0** | **2/2** | 1336 ms |
+
+These figures come from one local run of `backend/scripts/demo.py` with the mock provider on two synthetic
+cases; latency is machine-dependent. They illustrate the selection behaviour, not statistical performance.
+
+---
+
+## 18. Design Principles
 
 GAMIS is built around five principles:
 
@@ -543,7 +676,7 @@ GAMIS is built around five principles:
 
 ---
 
-## 15. Repository
+## 19. Repository
 
 **GitHub:** https://github.com/Saumiyav01/GAMIS
 
