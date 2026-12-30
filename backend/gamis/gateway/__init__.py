@@ -38,6 +38,8 @@ Adapter = Callable[[dict[str, Any]], Any]
 ApprovalProvider = HumanApprovalProvider
 ScopeValidator = Callable[[ToolRequest, AgentAssignment, MissionGrant], bool]
 _AUTH_DOMAIN = b"GAMIS-WORKER-AUTH-V1\x00"
+DEFAULT_TOOL_TIMEOUT_SECONDS = 10.0
+MAX_TOOL_ATTEMPTS = 2      # one initial call plus one retry; the retry is reserved against the same budgets
 
 
 class GatewayError(Exception):
@@ -64,6 +66,44 @@ class ActionUncertain(GatewayError):
 
 class WorkerCredentialError(AuthorizationDenied):
     pass
+
+
+class ToolCallFailed(GatewayError):
+    """A READ tool call timed out or failed on every permitted attempt. Carries the signed failure receipt.
+
+    ``retry_blocked`` means the single retry was skipped because the worker or case budget could not pay for it.
+    """
+
+    def __init__(self, code: str, *, attempts: int, receipt: ToolReceipt, retry_blocked: bool = False):
+        self.code, self.attempts, self.receipt, self.retry_blocked = code, attempts, receipt, retry_blocked
+        detail = "retry blocked by budget" if retry_blocked else f"{attempts} attempt(s)"
+        super().__init__(f"{code}: tool call did not succeed ({detail}); receipt {receipt.receipt_id}")
+
+
+class _ToolTimeout(Exception):
+    pass
+
+
+def _call_with_timeout(adapter: Adapter, arguments: dict[str, Any], timeout: float) -> Any:
+    """Run one adapter call with a wall-clock bound. A daemon thread keeps this portable (no SIGALRM on Windows)
+    and means a call that never returns cannot keep the process alive; its late result is discarded."""
+    box: dict[str, Any] = {}
+    done = threading.Event()
+
+    def run() -> None:
+        try:
+            box["result"] = adapter(arguments)
+        except BaseException as exc:  # handed back to the caller below
+            box["error"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=run, name="gamis-tool-call", daemon=True).start()
+    if not done.wait(timeout):
+        raise _ToolTimeout(f"tool call exceeded {timeout:g}s")
+    if "error" in box:
+        raise box["error"]
+    return box["result"]
 
 
 class ActionDenied(AuthorizationDenied):
@@ -246,10 +286,13 @@ class GatewayStore:
         self._conn.close()
 
     def reserve(self, request: ToolRequest, assignment: AgentAssignment, grant: MissionGrant,
-                *, action: bool, definition: ToolDefinition, now: datetime) -> None:
+                *, action: bool, definition: ToolDefinition, now: datetime, attempt: int = 0) -> None:
+        """Reserve one call against every budget. A retry (``attempt`` > 0) is a separate reservation, so it is
+        charged to the worker, assignment, tool and case caps exactly like a fresh call."""
+        reservation_id = request.request_id if attempt == 0 else f"{request.request_id}:retry{attempt}"
         with self._lock, immediate_transaction(self._conn):
             previous_request = self._conn.execute(
-                "SELECT request_digest FROM gateway_requests WHERE request_id=?", (request.request_id,)).fetchone()
+                "SELECT request_digest FROM gateway_requests WHERE request_id=?", (reservation_id,)).fetchone()
             if previous_request is not None:
                 raise AuthorizationDenied("request_id has already been reserved; request replay is rejected")
             if action:
@@ -291,7 +334,7 @@ class GatewayStore:
                 "ON CONFLICT(mission_id,assignment_id,tool_id) DO UPDATE SET calls=calls+1",
                 (request.mission_id, grant.grant_id, assignment.assignment_id, request.worker_id, request.tool_id))
             self._conn.execute("INSERT INTO gateway_requests VALUES (?, ?, 'RESERVED', ?, ?, ?)",
-                               (request.request_id, request.request_digest(), request.mission_id,
+                               (reservation_id, request.request_digest(), request.mission_id,
                                 assignment.assignment_id, now.isoformat()))
             if action:
                 self._conn.execute("INSERT INTO gateway_actions VALUES (?, ?, ?, 'RESERVED', ?, NULL, NULL, ?)",
@@ -374,8 +417,9 @@ class GatewayStore:
             self._conn.execute("INSERT INTO gateway_receipts VALUES (?, ?, ?, NULL)",
                                (receipt.receipt_id, request.request_id, receipt.model_dump_json()))
             self._conn.execute("UPDATE gateway_requests SET state='COMPLETED',updated_at=? "
-                               "WHERE request_id=? AND state='RESERVED'",
-                               (receipt.completed_at.isoformat(), request.request_id))
+                               "WHERE request_id IN (?, ?) AND state='RESERVED'",
+                               (receipt.completed_at.isoformat(), request.request_id,
+                                f"{request.request_id}:retry1"))
 
     def receipt(self, receipt_id: str) -> ToolReceipt:
         with self._lock:
@@ -506,6 +550,14 @@ class GatewayStore:
             row = self._conn.execute("SELECT version,state_json FROM cases WHERE case_id=?", (case_id,)).fetchone()
         return None if row is None else {"case_id": case_id, "version": row[0], "state": json.loads(row[1])}
 
+    def call_usage(self, mission_id: str) -> dict[str, Any]:
+        """Tool calls charged so far (retries included): case total and per worker."""
+        with self._lock:
+            rows = self._conn.execute("SELECT worker_id,SUM(calls) AS calls FROM gateway_usage WHERE mission_id=? "
+                                      "GROUP BY worker_id ORDER BY worker_id", (mission_id,)).fetchall()
+        workers = {r["worker_id"]: r["calls"] for r in rows}
+        return {"case": sum(workers.values()), "workers": workers}
+
     def case_effects(self, case_id: str) -> tuple[dict[str, Any], ...]:
         with self._lock:
             rows = self._conn.execute("SELECT operation_id,action,version_before,version_after,effect_json "
@@ -608,7 +660,11 @@ class SecureToolGateway:
                  store: GatewayStore, scope_validator: ScopeValidator,
                  approval_provider: ApprovalProvider | None = None,
                  recorder: AuditRecorder | None = None, evidence_store: Any = None,
-                 supervisor_public_keys: Mapping[str, bytes] | None = None):
+                 supervisor_public_keys: Mapping[str, bytes] | None = None,
+                 tool_timeout_seconds: float = DEFAULT_TOOL_TIMEOUT_SECONDS):
+        if not 0 < tool_timeout_seconds <= 300:
+            raise ValueError("tool_timeout_seconds must be in (0, 300]")
+        self._tool_timeout = float(tool_timeout_seconds)
         if signer.principal.principal_type.value != "TOOL_GATEWAY":
             raise ValueError("gateway receipts require a TOOL_GATEWAY signer")
         self._verifier, self._trust_store, self._registry = verifier, trust_store, registry
@@ -673,22 +729,45 @@ class SecureToolGateway:
         if adapter is None:
             raise AuthorizationDenied(f"no controlled adapter is registered for {request.tool_id}:{request.operation_id}")
         started = self._clock()
+        failure_code: str | None = None
+        for attempt in range(MAX_TOOL_ATTEMPTS):
+            if attempt:
+                try:
+                    self._store.reserve(request, assignment, grant, action=False, definition=definition,
+                                        now=self._clock(), attempt=attempt)
+                except BudgetExceeded:
+                    self._audit_decision(request, False, (failure_code, "TOOL_RETRY_BUDGET_EXHAUSTED"))
+                    self._tool_failed(request, definition, failure_code, started, attempts=attempt,
+                                      retry_blocked=True)
+                self._audit_decision(request, True, (failure_code, "TOOL_RETRY"))
+            try:
+                result = _call_with_timeout(adapter, dict(request.arguments), self._tool_timeout)
+            except _ToolTimeout:
+                failure_code = "TOOL_TIMEOUT"
+                continue
+            except Exception:
+                failure_code = "TOOL_FAILED"
+                continue
+            break
+        else:
+            self._tool_failed(request, definition, failure_code, started, attempts=MAX_TOOL_ATTEMPTS)
         try:
-            result = adapter(dict(request.arguments))
-            # Canonical serialization is also the gateway's result validation boundary.
+            # Canonical serialization is also the gateway's result validation boundary. Malformed or oversized
+            # results are deterministic, so they are not retried.
             encoded_result = canonicalize(result)
             canonical_digest(result)
             self._store.charge_evidence(request, assignment, grant, len(encoded_result))
         except Exception as exc:
             known_budget_failure = isinstance(exc, BudgetExceeded)
-            receipt = self._make_receipt(request, definition, ExecutionStatus.FAILED, None,
-                                         "EVIDENCE_BUDGET_EXCEEDED" if known_budget_failure else "ADAPTER_UNCERTAIN",
+            status = ExecutionStatus.FAILED if known_budget_failure else ExecutionStatus.MALFORMED_RESULT
+            receipt = self._make_receipt(request, definition, status, None,
+                                         "EVIDENCE_BUDGET_EXCEEDED" if known_budget_failure else "MALFORMED_RESULT",
                                          started, self._clock())
-            self._persist_receipt(request, receipt, {"uncertain": not known_budget_failure})
+            self._persist_receipt(request, receipt, None)
             if known_budget_failure:
                 raise GatewayError(f"tool result exceeded the authorized evidence budget; receipt "
                                    f"{receipt.receipt_id} records the rejection") from exc
-            raise GatewayError(f"READ adapter failed; receipt {receipt.receipt_id} records the failure") from exc
+            raise GatewayError(f"tool returned a malformed result; receipt {receipt.receipt_id} records it") from exc
         receipt = self._make_receipt(request, definition, ExecutionStatus.SUCCEEDED, result, None, started,
                                      self._clock())
         self._persist_receipt(request, receipt, result)
@@ -854,6 +933,13 @@ class SecureToolGateway:
                              status=status, result=result, error_code=error, started_at=started,
                              completed_at=completed, policy_version=definition.policy_version, signer=self._signer)
 
+    def _tool_failed(self, request: ToolRequest, definition: ToolDefinition, code: str, started: datetime, *,
+                     attempts: int, retry_blocked: bool = False) -> None:
+        status = ExecutionStatus.TIMEOUT if code == "TOOL_TIMEOUT" else ExecutionStatus.FAILED
+        receipt = self._make_receipt(request, definition, status, None, code, started, self._clock())
+        self._persist_receipt(request, receipt, None)
+        raise ToolCallFailed(code, attempts=attempts, receipt=receipt, retry_blocked=retry_blocked)
+
     def _persist_receipt(self, request: ToolRequest, receipt: ToolReceipt, result: Any) -> None:
         self._store.store_result(request, receipt, result)
         if self._evidence is not None:
@@ -870,7 +956,7 @@ def worker_signature(signer: Signer, request: ToolRequest) -> str:
 
 
 __all__ = [
-    "ActionDenied", "ActionResult", "ActionUncertain", "AuthorizationDenied", "BudgetExceeded", "DuplicateAction", "GatewayError",
+    "ActionDenied", "ActionResult", "ActionUncertain", "DEFAULT_TOOL_TIMEOUT_SECONDS", "ToolCallFailed", "AuthorizationDenied", "BudgetExceeded", "DuplicateAction", "GatewayError",
     "GatewayResult", "GatewayStore", "GrantStatusStore", "SecureToolGateway", "WorkerCredentialError",
     "worker_auth_message", "worker_signature",
 ]

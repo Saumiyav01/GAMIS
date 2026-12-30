@@ -21,7 +21,7 @@ from gamis.authority.service import AuthorityService
 from gamis.authority.verification import AssignmentVerifier
 from gamis.evaluation.loader import load_all
 from gamis.evidence.store import EvidenceStore
-from gamis.gateway import GatewayStore, GrantStatusStore, SecureToolGateway
+from gamis.gateway import DEFAULT_TOOL_TIMEOUT_SECONDS, GatewayStore, GrantStatusStore, SecureToolGateway
 from gamis.llm.provider import LLMConfiguration, LLMError, LLMProvider, create_provider
 from gamis.schemas.assignment import WorkerIdentity
 from gamis.schemas.common import Principal, PrincipalType
@@ -152,7 +152,8 @@ class LocalRuntime:
                                 for role, signer in self.worker_signers.items()},
             store=self.gateway_store, scope_validator=self._scope_check, recorder=self.recorder,
             evidence_store=self.evidence,
-            supervisor_public_keys={SUPERVISOR.principal_id: self.supervisor_signer.public_key_raw()})
+            supervisor_public_keys={SUPERVISOR.principal_id: self.supervisor_signer.public_key_raw()},
+            tool_timeout_seconds=float(os.getenv("GAMIS_TOOL_TIMEOUT_SECONDS", str(DEFAULT_TOOL_TIMEOUT_SECONDS))))
         self.mission_store = MissionStore(self.state_dir / "missions.db")
         self.concurrency = concurrency if concurrency is not None else int(os.getenv("GAMIS_WORKER_CONCURRENCY", "3"))
         if self.concurrency < 1 or self.concurrency > 32:
@@ -320,10 +321,11 @@ class LocalRuntime:
                             if task["assignment"] is not None)
         self.authority._restore_assignments(grant, assignments)
         self._verify_checkpoint_progress(mission_id, checkpoint)
+        host, indicator = self.mission_target(grant)
         try:
             report = self._orchestrator(grant, configuration=configuration,
                                         provider_instance=provider_instance).resume(
-                                            mission_id, host="web-01", indicator="203.0.113.50")
+                                            mission_id, host=host, indicator=indicator)
             report = self._add_evidence_intelligence(report)
         except Exception as exc:
             self.grant_status.suspend(grant.grant_id, self.clock(),
@@ -332,6 +334,18 @@ class LocalRuntime:
         if report.status == "complete":
             self.grant_status.complete(grant.grant_id, self.clock())
         return report
+
+    @staticmethod
+    def mission_target(grant: MissionGrant) -> tuple[str, str]:
+        """The host and indicator a mission was authorized for, read from its signed (and verified) grant scope.
+        Fails instead of guessing when the persisted scope does not name exactly one of each."""
+        def one(resource_type: str) -> str:
+            values = [e.selector for e in grant.authorized_scope if e.resource_type == resource_type]
+            if len(values) != 1:
+                raise RuntimeError(f"mission cannot resume: its grant scope names {len(values)} {resource_type} "
+                                   "entries; exactly one is required")
+            return values[0]
+        return one("host"), one("indicator")
 
     def cancel(self, mission_id: str, reason: str = "Operator requested cancellation.") -> None:
         self.mission_store.mission(mission_id)
