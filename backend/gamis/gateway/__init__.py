@@ -558,6 +558,16 @@ class GatewayStore:
         workers = {r["worker_id"]: r["calls"] for r in rows}
         return {"case": sum(workers.values()), "workers": workers}
 
+    def action_receipts(self, mission_id: str) -> tuple[dict[str, Any], ...]:
+        """Committed case_action outcomes for a mission (applied and STALE_VERSION denials), oldest first."""
+        with self._lock:
+            rows = self._conn.execute("SELECT operation_id,case_id,outcome,error_code,receipt_json,result_json "
+                                      "FROM action_receipts WHERE mission_id=? ORDER BY rowid", (mission_id,)).fetchall()
+        return tuple({"operation_id": r["operation_id"], "case_id": r["case_id"], "outcome": r["outcome"],
+                      "error_code": r["error_code"],
+                      "receipt_id": ToolReceipt.model_validate_json(r["receipt_json"]).receipt_id,
+                      "result": json.loads(r["result_json"])} for r in rows)
+
     def case_effects(self, case_id: str) -> tuple[dict[str, Any], ...]:
         with self._lock:
             rows = self._conn.execute("SELECT operation_id,action,version_before,version_after,effect_json "

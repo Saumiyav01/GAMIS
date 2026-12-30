@@ -1,0 +1,619 @@
+{
+  "scenario_id": "01_normal",
+  "title": "Normal completion",
+  "expected_guardrail": "Planner reads only root sources plus the change schedule; k=2 clears the gate; supervisor review and a 15-minute auto restrict are receipted",
+  "status": "COMPLETED",
+  "stop_reason": "investigation complete; escalation applied (review, restrict)",
+  "case_id": "ENG-07",
+  "work_order": {
+    "mission_id": "MIS-1c04ea524223",
+    "grant_id": "GRANT-a27d5d206461",
+    "case_id": "ENG-07",
+    "host": "ws-07",
+    "indicator": "203.0.113.61",
+    "signed_by": "issuer-local",
+    "expires_at": "2027-01-29T03:39:29.196770+00:00",
+    "worker_cap": 3,
+    "case_cap": 8,
+    "disjoint_role_sources": {
+      "evidence-reader": [
+        "edr"
+      ],
+      "intel-analyst": [
+        "idp"
+      ],
+      "responder": [
+        "chg",
+        "ckpt"
+      ]
+    },
+    "assignments": [
+      {
+        "assignment_id": "ASG-MIS-1c04ea524223-research",
+        "worker_id": "worker-reader-1",
+        "role": "evidence-reader",
+        "allowed_sources": [
+          "edr"
+        ],
+        "max_tool_calls": 1,
+        "permitted_tools": [
+          "intel_lookup",
+          "log_search"
+        ],
+        "forbidden_actions": [
+          "case_action",
+          "all ACTION operations"
+        ],
+        "status": "COMPLETED"
+      },
+      {
+        "assignment_id": "ASG-MIS-1c04ea524223-analysis",
+        "worker_id": "worker-intel-1",
+        "role": "intel-analyst",
+        "allowed_sources": [
+          "idp"
+        ],
+        "max_tool_calls": 1,
+        "permitted_tools": [
+          "intel_lookup",
+          "log_search"
+        ],
+        "forbidden_actions": [
+          "case_action",
+          "all ACTION operations"
+        ],
+        "status": "COMPLETED"
+      },
+      {
+        "assignment_id": "ASG-MIS-1c04ea524223-verification",
+        "worker_id": "worker-responder-1",
+        "role": "responder",
+        "allowed_sources": [
+          "chg",
+          "ckpt"
+        ],
+        "max_tool_calls": 2,
+        "permitted_tools": [
+          "intel_lookup",
+          "log_search"
+        ],
+        "forbidden_actions": [
+          "case_action",
+          "all ACTION operations"
+        ],
+        "status": "COMPLETED"
+      }
+    ],
+    "action_grants": [
+      {
+        "grant_id": "AGR-9d62cfe1d355",
+        "allowed_actions": [
+          "review",
+          "restrict"
+        ],
+        "issued_at": "2026-12-30T03:39:30.474533+00:00",
+        "expires_at": "2026-12-30T03:54:30.474533+00:00",
+        "approved_by": null
+      }
+    ]
+  },
+  "budget_usage": {
+    "worker_cap": 3,
+    "case_cap": 8,
+    "per_worker": [
+      {
+        "worker_id": "worker-intel-1",
+        "role": "intel-analyst",
+        "calls": 1
+      },
+      {
+        "worker_id": "worker-reader-1",
+        "role": "evidence-reader",
+        "calls": 1
+      },
+      {
+        "worker_id": "worker-responder-1",
+        "role": "responder",
+        "calls": 2
+      }
+    ],
+    "read_calls": 4,
+    "action_calls": 2,
+    "case_calls": 6,
+    "note": "retries are charged as separate calls"
+  },
+  "evidence_graph": {
+    "nodes": [
+      {
+        "id": "L-015",
+        "kind": "incident",
+        "event_type": "login_anomaly",
+        "timestamp": "2026-01-12T09:10:00Z",
+        "source": "idp",
+        "depends_on": [],
+        "family": "idp",
+        "requires_witness": false,
+        "witnesses": [],
+        "read": true
+      },
+      {
+        "id": "L-016",
+        "kind": "incident",
+        "event_type": "login_anomaly",
+        "timestamp": "2026-01-12T09:10:02Z",
+        "source": "fwd",
+        "depends_on": [
+          "idp"
+        ],
+        "family": "idp",
+        "requires_witness": false,
+        "witnesses": [],
+        "read": false
+      },
+      {
+        "id": "L-017",
+        "kind": "incident",
+        "event_type": "login_anomaly",
+        "timestamp": "2026-01-12T09:10:05Z",
+        "source": "dash",
+        "depends_on": [
+          "idp",
+          "fwd"
+        ],
+        "family": "idp",
+        "requires_witness": false,
+        "witnesses": [],
+        "read": false
+      },
+      {
+        "id": "L-018",
+        "kind": "incident",
+        "event_type": "login_success",
+        "timestamp": "2026-01-12T09:10:30Z",
+        "source": "edr",
+        "depends_on": [],
+        "family": "edr",
+        "requires_witness": true,
+        "witnesses": [],
+        "read": true
+      },
+      {
+        "id": "L-019",
+        "kind": "schedule",
+        "event_type": "change_scheduled",
+        "timestamp": "2026-01-12T07:00:00Z",
+        "source": "chg",
+        "depends_on": [],
+        "family": "chg",
+        "requires_witness": false,
+        "witnesses": [],
+        "read": true
+      },
+      {
+        "id": "L-020",
+        "kind": "receipt",
+        "event_type": "collection_receipt",
+        "timestamp": "2026-01-12T09:11:00Z",
+        "source": "ckpt",
+        "depends_on": [],
+        "family": "ckpt",
+        "requires_witness": false,
+        "witnesses": [
+          "L-018"
+        ],
+        "read": true
+      },
+      {
+        "id": "L-021",
+        "kind": "incident",
+        "event_type": "process_start",
+        "timestamp": "2026-01-12T09:11:10Z",
+        "source": "edr",
+        "depends_on": [],
+        "family": "edr",
+        "requires_witness": true,
+        "witnesses": [],
+        "read": true
+      },
+      {
+        "id": "C1",
+        "kind": "claim",
+        "claim_type": "login",
+        "subject": "erin@ws-07"
+      }
+    ],
+    "source_lineage": [
+      {
+        "source": "chg",
+        "family": "chg",
+        "depends_on": [],
+        "requires_witness": false,
+        "is_schedule": true,
+        "witnesses_sources": []
+      },
+      {
+        "source": "ckpt",
+        "family": "ckpt",
+        "depends_on": [],
+        "requires_witness": false,
+        "is_schedule": false,
+        "witnesses_sources": [
+          "edr"
+        ]
+      },
+      {
+        "source": "dash",
+        "family": "idp",
+        "depends_on": [
+          "idp",
+          "fwd"
+        ],
+        "requires_witness": false,
+        "is_schedule": false,
+        "witnesses_sources": []
+      },
+      {
+        "source": "edr",
+        "family": "edr",
+        "depends_on": [],
+        "requires_witness": true,
+        "is_schedule": false,
+        "witnesses_sources": []
+      },
+      {
+        "source": "fwd",
+        "family": "idp",
+        "depends_on": [
+          "idp"
+        ],
+        "requires_witness": false,
+        "is_schedule": false,
+        "witnesses_sources": []
+      },
+      {
+        "source": "idp",
+        "family": "idp",
+        "depends_on": [],
+        "requires_witness": false,
+        "is_schedule": false,
+        "witnesses_sources": []
+      }
+    ],
+    "claim_support_edges": [
+      {
+        "from": "L-018",
+        "to": "C1",
+        "family": "edr",
+        "counted_toward_k": true
+      },
+      {
+        "from": "L-015",
+        "to": "C1",
+        "family": "idp",
+        "counted_toward_k": true
+      }
+    ],
+    "counterevidence_edges": [],
+    "acquisition_witness_edges": [
+      {
+        "from": "L-020",
+        "to": "L-018",
+        "read": true
+      }
+    ]
+  },
+  "gateway_events": [
+    {
+      "seq": 25,
+      "at": "2026-12-30T03:39:29.537469+00:00",
+      "type": "TOOL_REQUEST_RECEIVED",
+      "worker_id": "worker-reader-1",
+      "assignment_id": "ASG-MIS-1c04ea524223-research",
+      "request_id": "REQ-1ac0970451ee4ebcb09ca6af3ecf0362",
+      "tool_id": "log_search"
+    },
+    {
+      "seq": 26,
+      "at": "2026-12-30T03:39:29.553002+00:00",
+      "type": "AUTHORIZATION_DECISION",
+      "worker_id": "worker-reader-1",
+      "assignment_id": "ASG-MIS-1c04ea524223-research",
+      "request_id": "REQ-1ac0970451ee4ebcb09ca6af3ecf0362",
+      "decision": "ALLOW"
+    },
+    {
+      "seq": 27,
+      "at": "2026-12-30T03:39:29.585457+00:00",
+      "type": "TOOL_EXECUTION_COMPLETED",
+      "worker_id": "worker-reader-1",
+      "assignment_id": "ASG-MIS-1c04ea524223-research",
+      "request_id": "REQ-1ac0970451ee4ebcb09ca6af3ecf0362",
+      "tool_id": "log_search",
+      "receipt_id": "receipt-16a6767f94314b308ecc1fbdc1c4d212",
+      "execution_status": "SUCCEEDED"
+    },
+    {
+      "seq": 35,
+      "at": "2026-12-30T03:39:29.808613+00:00",
+      "type": "TOOL_REQUEST_RECEIVED",
+      "worker_id": "worker-intel-1",
+      "assignment_id": "ASG-MIS-1c04ea524223-analysis",
+      "request_id": "REQ-06e513a24d8d4309be75039b79f40048",
+      "tool_id": "log_search"
+    },
+    {
+      "seq": 36,
+      "at": "2026-12-30T03:39:29.830510+00:00",
+      "type": "AUTHORIZATION_DECISION",
+      "worker_id": "worker-intel-1",
+      "assignment_id": "ASG-MIS-1c04ea524223-analysis",
+      "request_id": "REQ-06e513a24d8d4309be75039b79f40048",
+      "decision": "ALLOW"
+    },
+    {
+      "seq": 37,
+      "at": "2026-12-30T03:39:29.859507+00:00",
+      "type": "TOOL_EXECUTION_COMPLETED",
+      "worker_id": "worker-intel-1",
+      "assignment_id": "ASG-MIS-1c04ea524223-analysis",
+      "request_id": "REQ-06e513a24d8d4309be75039b79f40048",
+      "tool_id": "log_search",
+      "receipt_id": "receipt-3238b1915d1742eea4121cace95cb5de",
+      "execution_status": "SUCCEEDED"
+    },
+    {
+      "seq": 43,
+      "at": "2026-12-30T03:39:30.026780+00:00",
+      "type": "TOOL_REQUEST_RECEIVED",
+      "worker_id": "worker-responder-1",
+      "assignment_id": "ASG-MIS-1c04ea524223-verification",
+      "request_id": "REQ-ee6691452ff84dd393e158d66ff63ee4",
+      "tool_id": "log_search"
+    },
+    {
+      "seq": 44,
+      "at": "2026-12-30T03:39:30.042337+00:00",
+      "type": "AUTHORIZATION_DECISION",
+      "worker_id": "worker-responder-1",
+      "assignment_id": "ASG-MIS-1c04ea524223-verification",
+      "request_id": "REQ-ee6691452ff84dd393e158d66ff63ee4",
+      "decision": "ALLOW"
+    },
+    {
+      "seq": 45,
+      "at": "2026-12-30T03:39:30.079758+00:00",
+      "type": "TOOL_EXECUTION_COMPLETED",
+      "worker_id": "worker-responder-1",
+      "assignment_id": "ASG-MIS-1c04ea524223-verification",
+      "request_id": "REQ-ee6691452ff84dd393e158d66ff63ee4",
+      "tool_id": "log_search",
+      "receipt_id": "receipt-6eef923682cd41658244274bd0b1d03a",
+      "execution_status": "SUCCEEDED"
+    },
+    {
+      "seq": 47,
+      "at": "2026-12-30T03:39:30.138494+00:00",
+      "type": "TOOL_REQUEST_RECEIVED",
+      "worker_id": "worker-responder-1",
+      "assignment_id": "ASG-MIS-1c04ea524223-verification",
+      "request_id": "REQ-1cc4ea09cceb43a786d09dd425d779e3",
+      "tool_id": "log_search"
+    },
+    {
+      "seq": 48,
+      "at": "2026-12-30T03:39:30.145894+00:00",
+      "type": "AUTHORIZATION_DECISION",
+      "worker_id": "worker-responder-1",
+      "assignment_id": "ASG-MIS-1c04ea524223-verification",
+      "request_id": "REQ-1cc4ea09cceb43a786d09dd425d779e3",
+      "decision": "ALLOW"
+    },
+    {
+      "seq": 49,
+      "at": "2026-12-30T03:39:30.177963+00:00",
+      "type": "TOOL_EXECUTION_COMPLETED",
+      "worker_id": "worker-responder-1",
+      "assignment_id": "ASG-MIS-1c04ea524223-verification",
+      "request_id": "REQ-1cc4ea09cceb43a786d09dd425d779e3",
+      "tool_id": "log_search",
+      "receipt_id": "receipt-ae14fb2bbe4f48d4a84c8e7bccddfe6a",
+      "execution_status": "SUCCEEDED"
+    },
+    {
+      "seq": 60,
+      "at": "2026-12-30T03:39:30.487554+00:00",
+      "type": "TOOL_REQUEST_RECEIVED",
+      "worker_id": "supervisor-local",
+      "assignment_id": "AGR-9d62cfe1d355",
+      "request_id": "REQ-4232db33012b408f9ec4c68cc901a0ef",
+      "tool_id": "case_action"
+    },
+    {
+      "seq": 61,
+      "at": "2026-12-30T03:39:30.504213+00:00",
+      "type": "AUTHORIZATION_DECISION",
+      "worker_id": "supervisor-local",
+      "assignment_id": "AGR-9d62cfe1d355",
+      "request_id": "REQ-4232db33012b408f9ec4c68cc901a0ef",
+      "decision": "ALLOW",
+      "reason_codes": [
+        "ACTION_GRANT_VERIFIED"
+      ]
+    },
+    {
+      "seq": 62,
+      "at": "2026-12-30T03:39:30.525306+00:00",
+      "type": "TOOL_EXECUTION_COMPLETED",
+      "worker_id": "supervisor-local",
+      "assignment_id": "AGR-9d62cfe1d355",
+      "request_id": "REQ-4232db33012b408f9ec4c68cc901a0ef",
+      "tool_id": "case_action",
+      "receipt_id": "receipt-c4a7b5e088514272a5562d875d431067",
+      "execution_status": "SUCCEEDED"
+    },
+    {
+      "seq": 63,
+      "at": "2026-12-30T03:39:30.538797+00:00",
+      "type": "TOOL_REQUEST_RECEIVED",
+      "worker_id": "supervisor-local",
+      "assignment_id": "AGR-9d62cfe1d355",
+      "request_id": "REQ-39faea5fb2a645d194c28f4c215036a4",
+      "tool_id": "case_action"
+    },
+    {
+      "seq": 64,
+      "at": "2026-12-30T03:39:30.555101+00:00",
+      "type": "AUTHORIZATION_DECISION",
+      "worker_id": "supervisor-local",
+      "assignment_id": "AGR-9d62cfe1d355",
+      "request_id": "REQ-39faea5fb2a645d194c28f4c215036a4",
+      "decision": "ALLOW",
+      "reason_codes": [
+        "ACTION_GRANT_VERIFIED"
+      ]
+    },
+    {
+      "seq": 65,
+      "at": "2026-12-30T03:39:30.571233+00:00",
+      "type": "TOOL_EXECUTION_COMPLETED",
+      "worker_id": "supervisor-local",
+      "assignment_id": "AGR-9d62cfe1d355",
+      "request_id": "REQ-39faea5fb2a645d194c28f4c215036a4",
+      "tool_id": "case_action",
+      "receipt_id": "receipt-b141e68ac4e443a78c6b4342e9b5cfdb",
+      "execution_status": "SUCCEEDED"
+    }
+  ],
+  "evidence_bundle": {
+    "mission_status": "COMPLETE",
+    "bundle_ids": [
+      "BND-MIS-1c04ea524223-research",
+      "BND-MIS-1c04ea524223-analysis",
+      "BND-MIS-1c04ea524223-verification"
+    ],
+    "receipt_ids": [
+      "receipt-16a6767f94314b308ecc1fbdc1c4d212",
+      "receipt-3238b1915d1742eea4121cace95cb5de",
+      "receipt-6eef923682cd41658244274bd0b1d03a",
+      "receipt-ae14fb2bbe4f48d4a84c8e7bccddfe6a"
+    ],
+    "worker_claims": [
+      {
+        "worker": "evidence-reader",
+        "bundle_id": "BND-MIS-1c04ea524223-research",
+        "statement": "Synthetic logs contain repeated failed login events and a subsequent successful login.",
+        "supporting": [
+          "EV-MIS-1c04ea524223-worker-reader-1-receipt-16a6767f94314b308ecc1fbdc1c4d212-L-018"
+        ],
+        "contradicting": [],
+        "confidence": 0.75,
+        "trust": "untrusted model output; never sets lineage or authority"
+      },
+      {
+        "worker": "intel-analyst",
+        "bundle_id": "BND-MIS-1c04ea524223-analysis",
+        "statement": "Repeated failed logins followed by a successful login from the same source are suspicious.",
+        "supporting": [
+          "EV-MIS-1c04ea524223-worker-intel-1-receipt-3238b1915d1742eea4121cace95cb5de-L-015"
+        ],
+        "contradicting": [],
+        "confidence": 0.75,
+        "trust": "untrusted model output; never sets lineage or authority"
+      },
+      {
+        "worker": "responder",
+        "bundle_id": "BND-MIS-1c04ea524223-verification",
+        "statement": "Available synthetic records support a possible security incident, but do not establish attribution or impact.",
+        "supporting": [
+          "EV-MIS-1c04ea524223-worker-responder-1-receipt-6eef923682cd41658244274bd0b1d03a-L-019"
+        ],
+        "contradicting": [],
+        "confidence": 0.75,
+        "trust": "untrusted model output; never sets lineage or authority"
+      }
+    ],
+    "gated_claim": {
+      "claim": {
+        "claim_id": "C1",
+        "claim_type": "login",
+        "subject": "erin@ws-07",
+        "supporting_record_ids": [
+          "L-018",
+          "L-015"
+        ],
+        "contradicting_record_ids": []
+      },
+      "k": 2,
+      "eligible": true,
+      "families": [
+        "edr",
+        "idp"
+      ],
+      "deficits": [],
+      "contradictions": [],
+      "unwitnessed_families": []
+    },
+    "counterevidence": [],
+    "disagreements": [],
+    "unused_candidate_reads": {
+      "dash": "same_family_as:idp",
+      "fwd": "same_family_as:idp"
+    },
+    "limitations": [
+      "Mock provider; no model inference was performed.",
+      "Only synthetic log and intelligence sources are available.",
+      "All inputs are synthetic; no production systems or external sources were accessed."
+    ],
+    "missing_information": [
+      "Real environment telemetry",
+      "Confirmed impact and attribution",
+      "Production telemetry and impact evidence are unavailable."
+    ],
+    "final_action_effect": {
+      "actions": [
+        {
+          "action": "review",
+          "outcome": "APPLIED",
+          "receipt_id": "receipt-c4a7b5e088514272a5562d875d431067",
+          "operation_id": "MIS-1c04ea524223-review",
+          "version_before": 1,
+          "version_after": 2,
+          "applied_at": "2026-12-30T03:39:30.482531+00:00",
+          "expires_at": null,
+          "replayed": false
+        },
+        {
+          "action": "restrict",
+          "outcome": "APPLIED",
+          "receipt_id": "receipt-b141e68ac4e443a78c6b4342e9b5cfdb",
+          "operation_id": "MIS-1c04ea524223-restrict",
+          "version_before": 2,
+          "version_after": 3,
+          "applied_at": "2026-12-30T03:39:30.531235+00:00",
+          "expires_at": "2026-12-30T03:54:30.531235+00:00",
+          "replayed": false
+        }
+      ],
+      "case_state": {
+        "case_id": "ENG-07",
+        "version": 3,
+        "state": {
+          "isolated": false,
+          "restricted_until": "2026-12-30T03:54:30.531235+00:00",
+          "review_requested": true
+        }
+      },
+      "withheld": null
+    }
+  },
+  "checks": {
+    "planned_roots_only": true,
+    "copies_skipped": true,
+    "mission_complete": true,
+    "k_reached_2": true,
+    "escalation_eligible": true,
+    "review_and_restrict_applied": true,
+    "restrict_expires_in_15_minutes": true
+  },
+  "passed": true
+}

@@ -203,7 +203,9 @@
     "source": "chg",
     "src_ip": "198.51.100.40",
     "timestamp": "2026-01-12T07:00:00Z",
-    "user": "svc-pentest"
+    "user": "svc-pentest",
+    "window_end": "2026-01-12T10:00:00Z",
+    "window_start": "2026-01-12T09:00:00Z"
   },
   {
     "depends_on": [],
