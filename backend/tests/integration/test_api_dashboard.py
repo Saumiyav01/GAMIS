@@ -91,6 +91,9 @@ def test_mock_mission_api_integration_and_dashboard_contract(api_client):
     assert "/api/models?provider=" in dashboard.text
     assert "const DEMO" not in dashboard.text
     assert "simulate(" not in dashboard.text
+    assert "Safety Console" in dashboard.text
+    assert "Emergency stop mission" in dashboard.text
+    assert "Approval service is not configured" in dashboard.text
 
 
 def test_browser_cannot_change_authority_or_execute_gateway_requests(api_client):
@@ -131,6 +134,29 @@ def test_mission_cancellation_uses_runtime_and_blocks_resume(api_client):
     assert resume.status_code == 409
 
 
+def test_legacy_mission_without_persisted_grant_remains_readable(api_client):
+    client, runtime = api_client
+    grant = runtime.create_grant(DEFAULT_OBJECTIVE, "web-01", "203.0.113.50")
+    runtime.mission_store.create(grant, DEFAULT_OBJECTIVE, runtime.clock())
+    runtime.mission_store._conn.execute(
+        "UPDATE missions SET grant_json=NULL WHERE mission_id=?", (grant.mission_id,))
+
+    missions = client.get("/api/missions")
+    assert missions.status_code == 200, missions.text
+    summary = missions.json()["missions"][0]
+    assert summary["mission_id"] == grant.mission_id
+    assert summary["budgets"]["tokens_used"] == 0
+    assert summary["budgets"]["tokens_limit"] is None
+    assert summary["budgets"]["tool_calls_limit"] is None
+
+    detail = client.get(f"/api/missions/{grant.mission_id}")
+    assert detail.status_code == 200, detail.text
+    recovery = client.get(f"/api/missions/{grant.mission_id}/recovery")
+    assert recovery.status_code == 200, recovery.text
+    assert recovery.json()["resume_supported"] is False
+    assert recovery.json()["resume_eligible"] is False
+
+
 def test_ollama_unavailable_is_reported_without_creating_a_mission(tmp_path, monkeypatch):
     monkeypatch.setenv("GAMIS_ENV", "test")
     configuration = LLMConfiguration(provider="ollama", endpoint="http://127.0.0.1:1",
@@ -159,3 +185,25 @@ def test_cors_is_limited_to_local_development_origins(api_client):
         "Origin": "https://example.invalid", "Access-Control-Request-Method": "POST",
     })
     assert "access-control-allow-origin" not in remote.headers
+
+
+def test_evidence_listing_fails_closed_on_an_integrity_failure(api_client):
+    import os
+    import stat
+
+    client, runtime = api_client
+    report = runtime.submit(DEFAULT_OBJECTIVE)
+    evidence_ids = runtime.evidence.list_evidence_ids(mission_id=report.mission_id)
+    target = runtime.evidence.get_evidence(evidence_ids[0])
+    path = runtime.evidence.content.path_for(target.integrity_digest)
+    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    path.write_bytes(b'{"tampered":true}')
+
+    response = client.get(f"/api/missions/{report.mission_id}/evidence")
+    assert response.status_code == 200, response.text
+    records = {r["evidence_id"]: r for r in response.json()["evidence"]}
+    failed = records[target.evidence_id]
+    assert failed["item"] is None and failed["sanitized_view"] is None
+    assert failed["integrity"]["status"] != "VERIFIED"
+    assert "CORRUPTED_CONTENT" in failed["integrity"]["failure_codes"]
+    assert any(r["integrity"]["status"] == "VERIFIED" and r["item"] for r in records.values())

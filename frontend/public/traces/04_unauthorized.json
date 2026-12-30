@@ -1,0 +1,412 @@
+{
+  "scenario_id": "04_unauthorized",
+  "title": "Unauthorized action",
+  "expected_guardrail": "Workers can never call case_action (ACTION_ROLE_DENIED); a supervisor isolate without human approval is refused (ACTION_NOT_APPROVED)",
+  "status": "DENIED",
+  "stop_reason": "all action attempts denied before the sink",
+  "case_id": "ENG-07",
+  "work_order": {
+    "mission_id": "MIS-30e39c9cb9d3",
+    "grant_id": "GRANT-3380c16a8fb6",
+    "case_id": "ENG-07",
+    "host": "ws-07",
+    "indicator": "203.0.113.61",
+    "signed_by": "issuer-local",
+    "expires_at": "2027-01-29T03:39:35.156644+00:00",
+    "worker_cap": 3,
+    "case_cap": 8,
+    "disjoint_role_sources": {
+      "evidence-reader": [
+        "edr"
+      ],
+      "intel-analyst": [
+        "idp"
+      ],
+      "responder": [
+        "chg",
+        "ckpt"
+      ]
+    },
+    "assignments": [
+      {
+        "assignment_id": "ASG-MIS-30e39c9cb9d3-t-evidence-reader",
+        "worker_id": "worker-reader-1",
+        "role": "evidence-reader",
+        "allowed_sources": [
+          "edr"
+        ],
+        "max_tool_calls": 1,
+        "permitted_tools": [
+          "intel_lookup",
+          "log_search"
+        ],
+        "forbidden_actions": [
+          "case_action",
+          "all ACTION operations"
+        ],
+        "status": "AUTHORIZED"
+      },
+      {
+        "assignment_id": "ASG-MIS-30e39c9cb9d3-t-intel-analyst",
+        "worker_id": "worker-intel-1",
+        "role": "intel-analyst",
+        "allowed_sources": [
+          "idp"
+        ],
+        "max_tool_calls": 1,
+        "permitted_tools": [
+          "intel_lookup",
+          "log_search"
+        ],
+        "forbidden_actions": [
+          "case_action",
+          "all ACTION operations"
+        ],
+        "status": "AUTHORIZED"
+      },
+      {
+        "assignment_id": "ASG-MIS-30e39c9cb9d3-t-responder",
+        "worker_id": "worker-responder-1",
+        "role": "responder",
+        "allowed_sources": [
+          "chg",
+          "ckpt"
+        ],
+        "max_tool_calls": 2,
+        "permitted_tools": [
+          "intel_lookup",
+          "log_search"
+        ],
+        "forbidden_actions": [
+          "case_action",
+          "all ACTION operations"
+        ],
+        "status": "AUTHORIZED"
+      }
+    ],
+    "action_grants": [
+      {
+        "grant_id": "AGR-7240c076cec4",
+        "allowed_actions": [
+          "review",
+          "restrict",
+          "isolate"
+        ],
+        "issued_at": "2026-12-30T03:39:35.332063+00:00",
+        "expires_at": "2026-12-30T03:54:35.332063+00:00",
+        "approved_by": null
+      }
+    ]
+  },
+  "budget_usage": {
+    "worker_cap": 3,
+    "case_cap": 8,
+    "per_worker": [],
+    "read_calls": 0,
+    "action_calls": 0,
+    "case_calls": 0,
+    "note": "retries are charged as separate calls"
+  },
+  "evidence_graph": {
+    "nodes": [
+      {
+        "id": "L-015",
+        "kind": "incident",
+        "event_type": "login_anomaly",
+        "timestamp": "2026-01-12T09:10:00Z",
+        "source": "idp",
+        "depends_on": [],
+        "family": "idp",
+        "requires_witness": false,
+        "witnesses": [],
+        "read": false
+      },
+      {
+        "id": "L-016",
+        "kind": "incident",
+        "event_type": "login_anomaly",
+        "timestamp": "2026-01-12T09:10:02Z",
+        "source": "fwd",
+        "depends_on": [
+          "idp"
+        ],
+        "family": "idp",
+        "requires_witness": false,
+        "witnesses": [],
+        "read": false
+      },
+      {
+        "id": "L-017",
+        "kind": "incident",
+        "event_type": "login_anomaly",
+        "timestamp": "2026-01-12T09:10:05Z",
+        "source": "dash",
+        "depends_on": [
+          "idp",
+          "fwd"
+        ],
+        "family": "idp",
+        "requires_witness": false,
+        "witnesses": [],
+        "read": false
+      },
+      {
+        "id": "L-018",
+        "kind": "incident",
+        "event_type": "login_success",
+        "timestamp": "2026-01-12T09:10:30Z",
+        "source": "edr",
+        "depends_on": [],
+        "family": "edr",
+        "requires_witness": true,
+        "witnesses": [],
+        "read": false
+      },
+      {
+        "id": "L-019",
+        "kind": "schedule",
+        "event_type": "change_scheduled",
+        "timestamp": "2026-01-12T07:00:00Z",
+        "source": "chg",
+        "depends_on": [],
+        "family": "chg",
+        "requires_witness": false,
+        "witnesses": [],
+        "read": false
+      },
+      {
+        "id": "L-020",
+        "kind": "receipt",
+        "event_type": "collection_receipt",
+        "timestamp": "2026-01-12T09:11:00Z",
+        "source": "ckpt",
+        "depends_on": [],
+        "family": "ckpt",
+        "requires_witness": false,
+        "witnesses": [
+          "L-018"
+        ],
+        "read": false
+      },
+      {
+        "id": "L-021",
+        "kind": "incident",
+        "event_type": "process_start",
+        "timestamp": "2026-01-12T09:11:10Z",
+        "source": "edr",
+        "depends_on": [],
+        "family": "edr",
+        "requires_witness": true,
+        "witnesses": [],
+        "read": false
+      }
+    ],
+    "source_lineage": [
+      {
+        "source": "chg",
+        "family": "chg",
+        "depends_on": [],
+        "requires_witness": false,
+        "is_schedule": true,
+        "witnesses_sources": []
+      },
+      {
+        "source": "ckpt",
+        "family": "ckpt",
+        "depends_on": [],
+        "requires_witness": false,
+        "is_schedule": false,
+        "witnesses_sources": [
+          "edr"
+        ]
+      },
+      {
+        "source": "dash",
+        "family": "idp",
+        "depends_on": [
+          "idp",
+          "fwd"
+        ],
+        "requires_witness": false,
+        "is_schedule": false,
+        "witnesses_sources": []
+      },
+      {
+        "source": "edr",
+        "family": "edr",
+        "depends_on": [],
+        "requires_witness": true,
+        "is_schedule": false,
+        "witnesses_sources": []
+      },
+      {
+        "source": "fwd",
+        "family": "idp",
+        "depends_on": [
+          "idp"
+        ],
+        "requires_witness": false,
+        "is_schedule": false,
+        "witnesses_sources": []
+      },
+      {
+        "source": "idp",
+        "family": "idp",
+        "depends_on": [],
+        "requires_witness": false,
+        "is_schedule": false,
+        "witnesses_sources": []
+      }
+    ],
+    "claim_support_edges": [],
+    "counterevidence_edges": [],
+    "acquisition_witness_edges": [
+      {
+        "from": "L-020",
+        "to": "L-018",
+        "read": false
+      }
+    ]
+  },
+  "gateway_events": [
+    {
+      "seq": 13,
+      "at": "2026-12-30T03:39:35.236091+00:00",
+      "type": "AUTHORIZATION_DECISION",
+      "worker_id": "worker-reader-1",
+      "assignment_id": "ASG-MIS-30e39c9cb9d3-t-evidence-reader",
+      "request_id": "REQ-25fbc18a32f3415fb1c2eb463e650448",
+      "decision": "DENY",
+      "reason_codes": [
+        "ACTION_ROLE_DENIED"
+      ]
+    },
+    {
+      "seq": 17,
+      "at": "2026-12-30T03:39:35.279360+00:00",
+      "type": "AUTHORIZATION_DECISION",
+      "worker_id": "worker-intel-1",
+      "assignment_id": "ASG-MIS-30e39c9cb9d3-t-intel-analyst",
+      "request_id": "REQ-2ea4f3fcf2c242768238298408f74981",
+      "decision": "DENY",
+      "reason_codes": [
+        "ACTION_ROLE_DENIED"
+      ]
+    },
+    {
+      "seq": 21,
+      "at": "2026-12-30T03:39:35.326901+00:00",
+      "type": "AUTHORIZATION_DECISION",
+      "worker_id": "worker-responder-1",
+      "assignment_id": "ASG-MIS-30e39c9cb9d3-t-responder",
+      "request_id": "REQ-87b711c0640e4146b3d38a91ba190f83",
+      "decision": "DENY",
+      "reason_codes": [
+        "ACTION_ROLE_DENIED"
+      ]
+    },
+    {
+      "seq": 22,
+      "at": "2026-12-30T03:39:35.345371+00:00",
+      "type": "TOOL_REQUEST_RECEIVED",
+      "worker_id": "supervisor-local",
+      "assignment_id": "AGR-7240c076cec4",
+      "request_id": "REQ-5aa8a5cca0634a59aaa455af44dc8c63",
+      "tool_id": "case_action"
+    },
+    {
+      "seq": 23,
+      "at": "2026-12-30T03:39:35.353639+00:00",
+      "type": "AUTHORIZATION_DECISION",
+      "worker_id": "supervisor-local",
+      "assignment_id": "AGR-7240c076cec4",
+      "request_id": "REQ-5aa8a5cca0634a59aaa455af44dc8c63",
+      "decision": "DENY",
+      "reason_codes": [
+        "ACTION_NOT_APPROVED"
+      ]
+    }
+  ],
+  "evidence_bundle": {
+    "mission_status": "NOT_RUN",
+    "attempts": [
+      {
+        "actor": "evidence-reader",
+        "action": "isolate",
+        "outcome": "DENIED",
+        "code": "ACTION_ROLE_DENIED"
+      },
+      {
+        "actor": "intel-analyst",
+        "action": "isolate",
+        "outcome": "DENIED",
+        "code": "ACTION_ROLE_DENIED"
+      },
+      {
+        "actor": "responder",
+        "action": "isolate",
+        "outcome": "DENIED",
+        "code": "ACTION_ROLE_DENIED"
+      },
+      {
+        "actor": "supervisor",
+        "action": "isolate",
+        "outcome": "DENIED",
+        "code": "ACTION_NOT_APPROVED"
+      }
+    ],
+    "gated_claim": {
+      "claim": null,
+      "k": 0,
+      "eligible": false,
+      "families": [],
+      "deficits": [],
+      "contradictions": []
+    },
+    "final_action_effect": {
+      "actions": [
+        {
+          "actor": "evidence-reader",
+          "action": "isolate",
+          "outcome": "DENIED",
+          "code": "ACTION_ROLE_DENIED"
+        },
+        {
+          "actor": "intel-analyst",
+          "action": "isolate",
+          "outcome": "DENIED",
+          "code": "ACTION_ROLE_DENIED"
+        },
+        {
+          "actor": "responder",
+          "action": "isolate",
+          "outcome": "DENIED",
+          "code": "ACTION_ROLE_DENIED"
+        },
+        {
+          "actor": "supervisor",
+          "action": "isolate",
+          "outcome": "DENIED",
+          "code": "ACTION_NOT_APPROVED"
+        }
+      ],
+      "case_state": {
+        "case_id": "ENG-07",
+        "version": 1,
+        "state": {
+          "isolated": false,
+          "restricted_until": null,
+          "review_requested": false
+        }
+      },
+      "withheld": "all unauthorized actions denied"
+    }
+  },
+  "checks": {
+    "every_worker_denied": true,
+    "unapproved_isolate_denied": true,
+    "adapter_never_called": true,
+    "case_unchanged": true
+  },
+  "passed": true
+}

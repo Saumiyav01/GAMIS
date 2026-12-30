@@ -138,5 +138,101 @@
     "src_ip": "198.51.100.77",
     "timestamp": "2026-01-10T11:02:00Z",
     "user": "dave"
+  },
+  {
+    "depends_on": [],
+    "event_type": "login_anomaly",
+    "host": "ws-07",
+    "id": "L-015",
+    "message": "Impossible-travel login for erin",
+    "severity": "high",
+    "source": "idp",
+    "src_ip": "203.0.113.61",
+    "timestamp": "2026-01-12T09:10:00Z",
+    "user": "erin"
+  },
+  {
+    "depends_on": [
+      "idp"
+    ],
+    "event_type": "login_anomaly",
+    "host": "ws-07",
+    "id": "L-016",
+    "message": "Impossible-travel login for erin (SIEM forwarded copy)",
+    "severity": "high",
+    "source": "fwd",
+    "src_ip": "203.0.113.61",
+    "timestamp": "2026-01-12T09:10:02Z",
+    "user": "erin"
+  },
+  {
+    "depends_on": [
+      "idp",
+      "fwd"
+    ],
+    "event_type": "login_anomaly",
+    "host": "ws-07",
+    "id": "L-017",
+    "message": "Impossible-travel login for erin (dashboard tile)",
+    "severity": "high",
+    "source": "dash",
+    "src_ip": "203.0.113.61",
+    "timestamp": "2026-01-12T09:10:05Z",
+    "user": "erin"
+  },
+  {
+    "depends_on": [],
+    "event_type": "login_success",
+    "host": "ws-07",
+    "id": "L-018",
+    "message": "Interactive logon for erin on ws-07",
+    "requires_witness": true,
+    "severity": "medium",
+    "source": "edr",
+    "src_ip": "203.0.113.61",
+    "timestamp": "2026-01-12T09:10:30Z",
+    "user": "erin"
+  },
+  {
+    "depends_on": [],
+    "event_type": "change_scheduled",
+    "host": "ws-07",
+    "id": "L-019",
+    "message": "CHG-4471 scheduled penetration test window 09:00-10:00 covering ws-07",
+    "severity": "low",
+    "source": "chg",
+    "src_ip": "198.51.100.40",
+    "timestamp": "2026-01-12T07:00:00Z",
+    "user": "svc-pentest",
+    "window_end": "2026-01-12T10:00:00Z",
+    "window_start": "2026-01-12T09:00:00Z"
+  },
+  {
+    "depends_on": [],
+    "event_type": "collection_receipt",
+    "host": "ws-07",
+    "id": "L-020",
+    "message": "Independent checkpoint covering EDR record L-018",
+    "severity": "low",
+    "source": "ckpt",
+    "src_ip": "198.51.100.41",
+    "timestamp": "2026-01-12T09:11:00Z",
+    "user": "collector",
+    "witnesses": [
+      "L-018"
+    ]
+  },
+  {
+    "depends_on": [],
+    "event_type": "process_start",
+    "host": "ws-07",
+    "id": "L-021",
+    "message": "Unsigned program updater.exe started under erin",
+    "requires_witness": true,
+    "severity": "medium",
+    "source": "edr",
+    "src_ip": "203.0.113.61",
+    "timestamp": "2026-01-12T09:11:10Z",
+    "user": "erin"
   }
 ]

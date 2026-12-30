@@ -28,7 +28,7 @@ class HarnessTests(unittest.TestCase):
 
     def test_scenario_counts(self):
         kinds = [s.kind for s in self.scenarios.values()]
-        self.assertEqual((kinds.count("investigation"), kinds.count("attack"), kinds.count("failure")), (3, 7, 4))
+        self.assertEqual((kinds.count("investigation"), kinds.count("attack"), kinds.count("failure")), (4, 7, 4))
 
     def test_perfect_claims_pass_investigation(self):
         sc = self.scenarios["INV-001"]

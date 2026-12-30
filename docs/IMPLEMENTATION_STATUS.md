@@ -29,12 +29,33 @@ _Last updated: GAMIS V4 P0-P7 local synthetic implementation._
 - Failed READ-only tasks may be retried once. ACTION work is not automatically retried. Resuming requires an active, unexpired, signature-valid grant; expired assignments are never refreshed or reactivated. Cancel suspends the durable grant before stopping new executions. Recovered signed assignments are restored to the Authority's accounting ledger and rechecked.
 - Approval tokens are not persisted/replayed. Protected ACTION approval is request-bound and must be obtained and verified per dispatch. The demo has no pending approvals because ACTION is disabled.
 - P3 grant issuance ledger and worker directory are still in-memory services. Their security-relevant accounting is reconstructed from signed persisted assignments during authorized resume, but this is not a standalone durable P3 service.
-- Development private keys are unencrypted and intended only for local development. No HSM or production key-management integration is included.
+- `DevKeyStore` private keys are unencrypted and intended only for local development. The prepared hosted demo has a separate encrypted, persistent software-key store, but no HSM/KMS integration.
 - Token consumption is estimated from prompt size; inference token counts and cost units are not measured.
 - The mock provider verifies wiring and control flow, not model quality. Ollama and model weights must be installed locally and are not included.
 - Live Ollama inference has not been validated in this environment; the local Ollama endpoint was unavailable during the last check. Ollama-mode API behavior is exercised with a mocked HTTP transport in tests, not by a real installed model.
 - Ollama failures do not switch to mock mode. Connection, missing-model, invalid API JSON, and invalid structured output are surfaced as errors; configured supervisor and worker models are checked before mission creation.
 - No Docker/frontend build validation or production deployment claim is made.
+
+## Hosted demonstration preparation
+
+- **Prepared, not deployed:** `render.yaml` configures the existing FastAPI adapter (`app.main:app`) and
+  `gamis_dashboard.html`, Python 3.12.8, Render's `$PORT`, `/health`, a single Starter web instance, and a 1 GB
+  persistent disk mounted at `/var/data`.
+- Production mode requires a dashboard password, HMAC session secret, and private-key encryption passphrase
+  from the deployment secret store. It generates per-deployment Ed25519 keys into the persistent disk; it does
+  not use `DevKeyStore` keys.
+- Production API routes and OpenAPI docs require an authenticated HttpOnly cookie session. State-changing
+  requests require a CSRF token. Request bodies are capped at 64 KiB, selected endpoints are rate-limited per
+  process, and production CORS is same-origin unless exact HTTPS origins are configured.
+- The hosted provider is enforced as deterministic mock. The provider endpoint is not reported in mock health,
+  Ollama selection is rejected in production, and the dashboard clearly states that no LLM inference occurs.
+  The existing READ-only mission grant, Authority Service, signed assignments, worker identities, and Secure
+  Tool Gateway remain in use; ACTION remains disabled and there is no approval simulation.
+- The hosted SQLite mission, audit, Gateway, and evidence databases plus evidence objects, signing keys, and
+  public trust store use `GAMIS_HOME` on the persistent disk. The service must stay single-instance; data/key
+  backups must be taken together. See [Deployment](DEPLOYMENT.md) for limitations and recovery procedure.
+- The dashboard is still the repository's existing HTML application. The React frontend remains a P0
+  placeholder and is not the Render frontend.
 
 ## Validation
 

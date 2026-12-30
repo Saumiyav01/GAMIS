@@ -5,6 +5,7 @@ authorization, revocation, schema, registry, approval, and budget checks run for
 """
 from __future__ import annotations
 
+import json
 import threading
 import uuid
 from dataclasses import dataclass
@@ -15,16 +16,20 @@ from typing import Any, Callable, Mapping, Protocol
 from gamis.authority.directory import GrantStatusProvider, WorkerDirectory
 from gamis.authority.verification import AssignmentVerificationError, AssignmentVerifier
 from gamis.audit.recorder import AuditRecorder
-from gamis.gateway.approval import HumanApproval, HumanApprovalProvider
+from gamis.gateway.approval import HumanApprovalProvider
+from gamis.schemas.action import ActionGrant, ActionVerb
 from gamis.schemas.assignment import AgentAssignment
-from gamis.schemas.common import ApprovalType, ExecutionStatus, MissionState, PermissionClass, Principal
+from gamis.schemas.common import ExecutionStatus, MissionState, PermissionClass, Principal, PrincipalType
 from gamis.schemas.mission import MissionGrant
+from gamis.schemas.separation import (CASE_TOOL_CALL_CAP, WORKER_TOOL_CALL_CAP, is_source_scoped,
+                                      permitted_sources)
 from gamis.schemas.tools import ToolDefinition, ToolReceipt, ToolRequest
 from gamis.security.canonical import canonicalize
 from gamis.security.digest import canonical_digest
 from gamis.security.keys import Signer, TrustStore, b64url_decode, verify_ed25519
 from gamis.security.signing import sign_object
-from gamis.storage.sqlite import connect, immediate_transaction
+from gamis.storage.sqlite import append_only_triggers, connect, immediate_transaction
+from gamis.tools.mock_tools import apply_case_action, initial_case_state
 from gamis.tools.receipts import issue_receipt
 from gamis.tools.registry import RegistryIntegrityError, RegistryReader
 
@@ -33,6 +38,8 @@ Adapter = Callable[[dict[str, Any]], Any]
 ApprovalProvider = HumanApprovalProvider
 ScopeValidator = Callable[[ToolRequest, AgentAssignment, MissionGrant], bool]
 _AUTH_DOMAIN = b"GAMIS-WORKER-AUTH-V1\x00"
+DEFAULT_TOOL_TIMEOUT_SECONDS = 10.0
+MAX_TOOL_ATTEMPTS = 2      # one initial call plus one retry; the retry is reserved against the same budgets
 
 
 class GatewayError(Exception):
@@ -59,6 +66,69 @@ class ActionUncertain(GatewayError):
 
 class WorkerCredentialError(AuthorizationDenied):
     pass
+
+
+class ToolCallFailed(GatewayError):
+    """A READ tool call timed out or failed on every permitted attempt. Carries the signed failure receipt.
+
+    ``retry_blocked`` means the single retry was skipped because the worker or case budget could not pay for it.
+    """
+
+    def __init__(self, code: str, *, attempts: int, receipt: ToolReceipt, retry_blocked: bool = False):
+        self.code, self.attempts, self.receipt, self.retry_blocked = code, attempts, receipt, retry_blocked
+        detail = "retry blocked by budget" if retry_blocked else f"{attempts} attempt(s)"
+        super().__init__(f"{code}: tool call did not succeed ({detail}); receipt {receipt.receipt_id}")
+
+
+class _ToolTimeout(Exception):
+    pass
+
+
+def _call_with_timeout(adapter: Adapter, arguments: dict[str, Any], timeout: float) -> Any:
+    """Run one adapter call with a wall-clock bound. A daemon thread keeps this portable (no SIGALRM on Windows)
+    and means a call that never returns cannot keep the process alive; its late result is discarded."""
+    box: dict[str, Any] = {}
+    done = threading.Event()
+
+    def run() -> None:
+        try:
+            box["result"] = adapter(arguments)
+        except BaseException as exc:  # handed back to the caller below
+            box["error"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=run, name="gamis-tool-call", daemon=True).start()
+    if not done.wait(timeout):
+        raise _ToolTimeout(f"tool call exceeded {timeout:g}s")
+    if "error" in box:
+        raise box["error"]
+    return box["result"]
+
+
+class ActionDenied(AuthorizationDenied):
+    """A case_action was refused. ``code`` is the audited reason; ``receipt`` is set for a committed denial
+    (STALE_VERSION), and ``replayed`` when that denial was returned again for a repeated operation_id."""
+
+    def __init__(self, code: str, message: str, *, receipt: ToolReceipt | None = None, replayed: bool = False):
+        self.code, self.receipt, self.replayed = code, receipt, replayed
+        super().__init__(f"{code}: {message}")
+
+
+@dataclass(frozen=True)
+class ActionResult:
+    result: dict[str, Any]
+    receipt: ToolReceipt
+    replayed: bool = False
+
+
+@dataclass(frozen=True)
+class _ActionOutcome:
+    outcome: str                  # APPLIED | DENIED
+    code: str | None
+    receipt: ToolReceipt
+    result: dict[str, Any]
+    replayed: bool
 
 
 class GrantStatusStore:
@@ -197,17 +267,32 @@ class GatewayStore:
             CREATE TABLE IF NOT EXISTS gateway_reconciliations (
                 mission_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, evidence_reference TEXT NOT NULL,
                 verified_at TEXT NOT NULL, PRIMARY KEY(mission_id,idempotency_key));
-        """)
+            CREATE TABLE IF NOT EXISTS action_grants (grant_id TEXT PRIMARY KEY, grant_json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS cases (
+                case_id TEXT PRIMARY KEY, version INTEGER NOT NULL, state_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS case_effects (
+                operation_id TEXT PRIMARY KEY, case_id TEXT NOT NULL, mission_id TEXT NOT NULL,
+                action TEXT NOT NULL, version_before INTEGER NOT NULL, version_after INTEGER NOT NULL,
+                effect_json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS action_receipts (
+                operation_id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, case_id TEXT NOT NULL,
+                arguments_digest TEXT NOT NULL, outcome TEXT NOT NULL, error_code TEXT,
+                receipt_json TEXT NOT NULL, result_json TEXT NOT NULL, created_at TEXT NOT NULL);
+        """ + append_only_triggers("case_effects") + append_only_triggers("action_receipts"))
         self._lock = threading.RLock()
 
     def close(self) -> None:
         self._conn.close()
 
     def reserve(self, request: ToolRequest, assignment: AgentAssignment, grant: MissionGrant,
-                *, action: bool, definition: ToolDefinition, now: datetime) -> None:
+                *, action: bool, definition: ToolDefinition, now: datetime, attempt: int = 0) -> None:
+        """Reserve one call against every budget. A retry (``attempt`` > 0) is a separate reservation, so it is
+        charged to the worker, assignment, tool and case caps exactly like a fresh call."""
+        reservation_id = request.request_id if attempt == 0 else f"{request.request_id}:retry{attempt}"
         with self._lock, immediate_transaction(self._conn):
             previous_request = self._conn.execute(
-                "SELECT request_digest FROM gateway_requests WHERE request_id=?", (request.request_id,)).fetchone()
+                "SELECT request_digest FROM gateway_requests WHERE request_id=?", (reservation_id,)).fetchone()
             if previous_request is not None:
                 raise AuthorizationDenied("request_id has already been reserved; request replay is rejected")
             if action:
@@ -240,8 +325,8 @@ class GatewayStore:
                 raise BudgetExceeded("mission tool-call budget exhausted")
             if assignment_calls >= assignment.resource_limits.max_tool_calls:
                 raise BudgetExceeded("worker assignment tool-call budget exhausted")
-            if worker_calls >= assignment.resource_limits.max_tool_calls:
-                raise BudgetExceeded("worker mission-wide tool-call budget exhausted")
+            if worker_calls >= WORKER_TOOL_CALL_CAP:
+                raise BudgetExceeded(f"worker hard cap of {WORKER_TOOL_CALL_CAP} tool calls per case exhausted")
             if max(worker_tool_calls, 0 if tool_calls is None else tool_calls[0]) >= limit:
                 raise BudgetExceeded(f"tool-call budget exhausted for {request.tool_id}")
             self._conn.execute(
@@ -249,7 +334,7 @@ class GatewayStore:
                 "ON CONFLICT(mission_id,assignment_id,tool_id) DO UPDATE SET calls=calls+1",
                 (request.mission_id, grant.grant_id, assignment.assignment_id, request.worker_id, request.tool_id))
             self._conn.execute("INSERT INTO gateway_requests VALUES (?, ?, 'RESERVED', ?, ?, ?)",
-                               (request.request_id, request.request_digest(), request.mission_id,
+                               (reservation_id, request.request_digest(), request.mission_id,
                                 assignment.assignment_id, now.isoformat()))
             if action:
                 self._conn.execute("INSERT INTO gateway_actions VALUES (?, ?, ?, 'RESERVED', ?, NULL, NULL, ?)",
@@ -332,8 +417,9 @@ class GatewayStore:
             self._conn.execute("INSERT INTO gateway_receipts VALUES (?, ?, ?, NULL)",
                                (receipt.receipt_id, request.request_id, receipt.model_dump_json()))
             self._conn.execute("UPDATE gateway_requests SET state='COMPLETED',updated_at=? "
-                               "WHERE request_id=? AND state='RESERVED'",
-                               (receipt.completed_at.isoformat(), request.request_id))
+                               "WHERE request_id IN (?, ?) AND state='RESERVED'",
+                               (receipt.completed_at.isoformat(), request.request_id,
+                                f"{request.request_id}:retry1"))
 
     def receipt(self, receipt_id: str) -> ToolReceipt:
         with self._lock:
@@ -420,6 +506,151 @@ class GatewayStore:
                 evidence_reference=evidence_reference)
 
 
+    # -- ACTION grants and the simulated case sink ---------------------------------------------------
+    def issue_action_grant(self, grant: ActionGrant) -> ActionGrant:
+        """Store a runtime-issued ACTION grant and create its case at version 1 if it does not exist yet."""
+        grant = ActionGrant.model_validate(grant.model_dump())
+        with self._lock, immediate_transaction(self._conn):
+            if self._conn.execute("SELECT 1 FROM action_grants WHERE grant_id=?", (grant.grant_id,)).fetchone():
+                raise GatewayError(f"ACTION grant {grant.grant_id} already exists")
+            self._conn.execute("INSERT INTO action_grants VALUES (?, ?)", (grant.grant_id, grant.model_dump_json()))
+            self._conn.execute("INSERT OR IGNORE INTO cases VALUES (?, 1, ?, ?)",
+                               (grant.case_id, json.dumps(initial_case_state(), sort_keys=True),
+                                grant.issued_at.isoformat()))
+        return grant
+
+    def approve_action_grant(self, grant_id: str, approver_id: str, now: datetime) -> ActionGrant:
+        """Record explicit human approval, which ``isolate`` requires. Only the trusted approval channel calls this."""
+        with self._lock, immediate_transaction(self._conn):
+            grant = self._action_grant(grant_id)
+            if grant is None:
+                raise GatewayError(f"unknown ACTION grant {grant_id}")
+            if ActionVerb.ISOLATE not in grant.allowed_actions:
+                raise GatewayError("approval only applies to grants that allow isolate")
+            if grant.approved_by is not None:
+                raise GatewayError("ACTION grant is already approved")
+            if now > grant.expires_at:
+                raise GatewayError("cannot approve an expired ACTION grant")
+            approved = ActionGrant.model_validate({**grant.model_dump(), "approved_by": approver_id,
+                                                   "approved_at": now})
+            self._conn.execute("UPDATE action_grants SET grant_json=? WHERE grant_id=?",
+                               (approved.model_dump_json(), grant_id))
+        return approved
+
+    def action_grant(self, grant_id: str) -> ActionGrant | None:
+        with self._lock:
+            return self._action_grant(grant_id)
+
+    def _action_grant(self, grant_id: str) -> ActionGrant | None:
+        row = self._conn.execute("SELECT grant_json FROM action_grants WHERE grant_id=?", (grant_id,)).fetchone()
+        return None if row is None else ActionGrant.model_validate_json(row[0])
+
+    def case_state(self, case_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT version,state_json FROM cases WHERE case_id=?", (case_id,)).fetchone()
+        return None if row is None else {"case_id": case_id, "version": row[0], "state": json.loads(row[1])}
+
+    def call_usage(self, mission_id: str) -> dict[str, Any]:
+        """Tool calls charged so far (retries included): case total and per worker."""
+        with self._lock:
+            rows = self._conn.execute("SELECT worker_id,SUM(calls) AS calls FROM gateway_usage WHERE mission_id=? "
+                                      "GROUP BY worker_id ORDER BY worker_id", (mission_id,)).fetchall()
+        workers = {r["worker_id"]: r["calls"] for r in rows}
+        return {"case": sum(workers.values()), "workers": workers}
+
+    def action_receipts(self, mission_id: str) -> tuple[dict[str, Any], ...]:
+        """Committed case_action outcomes for a mission (applied and STALE_VERSION denials), oldest first."""
+        with self._lock:
+            rows = self._conn.execute("SELECT operation_id,case_id,outcome,error_code,receipt_json,result_json "
+                                      "FROM action_receipts WHERE mission_id=? ORDER BY rowid", (mission_id,)).fetchall()
+        return tuple({"operation_id": r["operation_id"], "case_id": r["case_id"], "outcome": r["outcome"],
+                      "error_code": r["error_code"],
+                      "receipt_id": ToolReceipt.model_validate_json(r["receipt_json"]).receipt_id,
+                      "result": json.loads(r["result_json"])} for r in rows)
+
+    def case_effects(self, case_id: str) -> tuple[dict[str, Any], ...]:
+        with self._lock:
+            rows = self._conn.execute("SELECT operation_id,action,version_before,version_after,effect_json "
+                                      "FROM case_effects WHERE case_id=? ORDER BY rowid", (case_id,)).fetchall()
+        return tuple({**dict(r), "effect": json.loads(r["effect_json"])} for r in rows)
+
+    def bump_case_version(self, case_id: str, now: datetime) -> int:
+        """New evidence changed the case: any decision evaluated against the old version is now stale."""
+        with self._lock, immediate_transaction(self._conn):
+            if self._conn.execute("UPDATE cases SET version=version+1,updated_at=? WHERE case_id=?",
+                                  (now.isoformat(), case_id)).rowcount != 1:
+                raise GatewayError(f"unknown case {case_id}")
+            return self._conn.execute("SELECT version FROM cases WHERE case_id=?", (case_id,)).fetchone()[0]
+
+    def commit_case_action(self, request: ToolRequest, *, requester_type: PrincipalType, now: datetime,
+                           make_receipt: Callable[[ExecutionStatus, dict[str, Any] | None, str | None], ToolReceipt]
+                           ) -> _ActionOutcome:
+        """One transaction: revalidate grant, expiry, verb, approval and role; replay a known operation_id;
+        fence on expected_version; then apply the effect and store it with its receipt atomically."""
+        args = request.arguments
+        case_id, action, expected = args["case_id"], args["action"], args["expected_version"]
+        operation_id = args["operation_id"]
+        with self._lock, immediate_transaction(self._conn):
+            grant = self._action_grant(request.assignment_id)
+            if grant is None or grant.case_id != case_id or grant.mission_id != request.mission_id:
+                raise ActionDenied("ACTION_GRANT_MISSING", "no ACTION grant covers this mission and case")
+            if now > grant.expires_at:
+                raise ActionDenied("ACTION_GRANT_EXPIRED", f"ACTION grant expired at {grant.expires_at.isoformat()}")
+            if action not in grant.allowed_actions:
+                raise ActionDenied("ACTION_NOT_ALLOWED", f"{action!r} is not in the grant's allowed_actions")
+            if action == ActionVerb.ISOLATE and grant.approved_by is None:
+                raise ActionDenied("ACTION_NOT_APPROVED", "isolate requires explicit human approval")
+            if requester_type is not PrincipalType.SUPERVISOR:
+                raise ActionDenied("ACTION_ROLE_DENIED", "only the supervisor may request case_action")
+
+            prior = self._conn.execute("SELECT * FROM action_receipts WHERE operation_id=?",
+                                       (operation_id,)).fetchone()
+            if prior is not None:
+                if prior["arguments_digest"] != request.arguments_digest() or prior["mission_id"] != request.mission_id:
+                    raise DuplicateAction("operation_id was already used for a different action")
+                return _ActionOutcome(prior["outcome"], prior["error_code"],
+                                      ToolReceipt.model_validate_json(prior["receipt_json"]),
+                                      json.loads(prior["result_json"]), replayed=True)
+
+            used = (self._conn.execute("SELECT COALESCE(SUM(calls),0) FROM gateway_usage WHERE mission_id=?",
+                                       (request.mission_id,)).fetchone()[0]
+                    + self._conn.execute("SELECT COUNT(*) FROM action_receipts WHERE mission_id=?",
+                                         (request.mission_id,)).fetchone()[0])
+            if used >= CASE_TOOL_CALL_CAP:
+                raise ActionDenied("CASE_BUDGET_EXHAUSTED", f"case already used {used} of {CASE_TOOL_CALL_CAP} calls")
+
+            case = self._conn.execute("SELECT version,state_json FROM cases WHERE case_id=?", (case_id,)).fetchone()
+            base = {"case_id": case_id, "action": action, "grant_id": grant.grant_id, "operation_id": operation_id,
+                    "justification_ref": args["justification_ref"], "expected_version": expected}
+            if expected != case["version"]:
+                result = {**base, "outcome": "DENIED", "code": "STALE_VERSION", "current_version": case["version"]}
+                outcome = _ActionOutcome("DENIED", "STALE_VERSION",
+                                         make_receipt(ExecutionStatus.REJECTED, None, "STALE_VERSION"), result, False)
+            else:
+                state, effect = apply_case_action(json.loads(case["state_json"]), action, now)
+                if self._conn.execute("UPDATE cases SET version=version+1,state_json=?,updated_at=? "
+                                      "WHERE case_id=? AND version=?",
+                                      (json.dumps(state, sort_keys=True), now.isoformat(), case_id,
+                                       expected)).rowcount != 1:
+                    raise GatewayError("case version changed inside the commit transaction")
+                result = {**base, "outcome": "APPLIED", "version_before": expected, "version_after": expected + 1,
+                          **{k: v for k, v in effect.items() if v is not None and k != "action"}}
+                if grant.approved_by is not None and action == ActionVerb.ISOLATE:
+                    result["approved_by"] = grant.approved_by
+                outcome = _ActionOutcome("APPLIED", None, make_receipt(ExecutionStatus.SUCCEEDED, result, None),
+                                         result, False)
+                self._conn.execute("INSERT INTO case_effects VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                   (operation_id, case_id, request.mission_id, action, expected, expected + 1,
+                                    json.dumps(effect, sort_keys=True)))
+            self._conn.execute("INSERT INTO action_receipts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                               (operation_id, request.mission_id, case_id, request.arguments_digest(),
+                                outcome.outcome, outcome.code, outcome.receipt.model_dump_json(),
+                                json.dumps(outcome.result, sort_keys=True), now.isoformat()))
+            return outcome
+
+
+
+
 @dataclass(frozen=True)
 class GatewayResult:
     result: Any
@@ -438,7 +669,12 @@ class SecureToolGateway:
                  adapters: Mapping[tuple[str, str], Adapter], worker_public_keys: Mapping[str, bytes],
                  store: GatewayStore, scope_validator: ScopeValidator,
                  approval_provider: ApprovalProvider | None = None,
-                 recorder: AuditRecorder | None = None, evidence_store: Any = None):
+                 recorder: AuditRecorder | None = None, evidence_store: Any = None,
+                 supervisor_public_keys: Mapping[str, bytes] | None = None,
+                 tool_timeout_seconds: float = DEFAULT_TOOL_TIMEOUT_SECONDS):
+        if not 0 < tool_timeout_seconds <= 300:
+            raise ValueError("tool_timeout_seconds must be in (0, 300]")
+        self._tool_timeout = float(tool_timeout_seconds)
         if signer.principal.principal_type.value != "TOOL_GATEWAY":
             raise ValueError("gateway receipts require a TOOL_GATEWAY signer")
         self._verifier, self._trust_store, self._registry = verifier, trust_store, registry
@@ -446,6 +682,9 @@ class SecureToolGateway:
         self._workers = workers
         self._adapters = dict(adapters)
         self._worker_keys = {k: bytes(v) for k, v in worker_public_keys.items()}
+        self._supervisor_keys = {k: bytes(v) for k, v in (supervisor_public_keys or {}).items()}
+        if set(self._worker_keys) & set(self._supervisor_keys):
+            raise ValueError("a principal cannot hold both a worker and a supervisor credential")
         self._scope_validator = scope_validator
         self._store, self._approval, self._recorder, self._evidence = store, approval_provider, recorder, evidence_store
 
@@ -456,7 +695,12 @@ class SecureToolGateway:
         assignment = assignment.revalidate()
         grant = grant.revalidate()
         self._authenticate(request, credential_signature)
+        if request.tool_id == "case_action":
+            # Workers never act. Refuse before any authorization, registry or adapter work.
+            self._deny(request, "ACTION_ROLE_DENIED")
+            raise ActionDenied("ACTION_ROLE_DENIED", "only the supervisor may request case_action, via execute_action")
         self._check_authorization(request, assignment, grant, now)
+        self._check_source_scope(request, assignment)
         if not self._scope_validator(request, assignment, grant):
             self._deny(request, "OUT_OF_SCOPE")
             raise AuthorizationDenied("request arguments do not resolve inside the authorized scope")
@@ -481,73 +725,119 @@ class SecureToolGateway:
         if problems:
             self._deny(request, "INVALID_ARGUMENTS")
             raise AuthorizationDenied("invalid arguments: " + "; ".join(problems))
-        approval_reason = ()
         if operation.permission_class is PermissionClass.ACTION:
-            requirements = tuple(req for req in (*grant.approval_requirements, *definition.approval_requirements)
-                                 if req.applies_to is PermissionClass.ACTION
-                                 and req.tool_id in (None, request.tool_id)
-                                 and req.operation_id in (None, request.operation_id))
-            if (self._approval is None or not requirements
-                    or any(req.approval_type not in (ApprovalType.HUMAN_APPROVAL, ApprovalType.DUAL_CONTROL)
-                           for req in requirements)):
-                self._deny(request, "HUMAN_APPROVAL_REQUIRED")
-                raise AuthorizationDenied("protected ACTION has no valid human approval provider or policy")
-            approvals = self._approval.approvals_for(request, assignment, grant, requirements)
-            try:
-                self._validate_approvals(request, requirements, approvals, now)
-            except AuthorizationDenied:
-                self._deny(request, "HUMAN_APPROVAL_INVALID")
-                raise
-            approval_reason = ("HUMAN_APPROVAL_VERIFIED",)
+            self._deny(request, "ACTION_ROLE_DENIED")
+            raise ActionDenied("ACTION_ROLE_DENIED", "worker assignments can never execute ACTION operations")
         self._audit_request(request)
-        action = operation.permission_class is PermissionClass.ACTION
         try:
-            self._store.reserve(request, assignment, grant, action=action, definition=definition, now=now)
+            self._store.reserve(request, assignment, grant, action=False, definition=definition, now=now)
         except GatewayError:
             self._audit_decision(request, False, ("BUDGET_OR_IDEMPOTENCY",))
             raise
-        self._audit_decision(request, True, approval_reason)
-        if action:
-            self._store.transition(request, "DISPATCHED", now)
+        self._audit_decision(request, True)
         adapter = self._adapters.get((request.tool_id, request.operation_id))
         if adapter is None:
-            self._store.uncertain(request, self._clock())
             raise AuthorizationDenied(f"no controlled adapter is registered for {request.tool_id}:{request.operation_id}")
         started = self._clock()
+        failure_code: str | None = None
+        for attempt in range(MAX_TOOL_ATTEMPTS):
+            if attempt:
+                try:
+                    self._store.reserve(request, assignment, grant, action=False, definition=definition,
+                                        now=self._clock(), attempt=attempt)
+                except BudgetExceeded:
+                    self._audit_decision(request, False, (failure_code, "TOOL_RETRY_BUDGET_EXHAUSTED"))
+                    self._tool_failed(request, definition, failure_code, started, attempts=attempt,
+                                      retry_blocked=True)
+                self._audit_decision(request, True, (failure_code, "TOOL_RETRY"))
+            try:
+                result = _call_with_timeout(adapter, dict(request.arguments), self._tool_timeout)
+            except _ToolTimeout:
+                failure_code = "TOOL_TIMEOUT"
+                continue
+            except Exception:
+                failure_code = "TOOL_FAILED"
+                continue
+            break
+        else:
+            self._tool_failed(request, definition, failure_code, started, attempts=MAX_TOOL_ATTEMPTS)
         try:
-            result = adapter(dict(request.arguments))
-            # Canonical serialization is also the gateway's result validation boundary.
+            # Canonical serialization is also the gateway's result validation boundary. Malformed or oversized
+            # results are deterministic, so they are not retried.
             encoded_result = canonicalize(result)
             canonical_digest(result)
             self._store.charge_evidence(request, assignment, grant, len(encoded_result))
         except Exception as exc:
             known_budget_failure = isinstance(exc, BudgetExceeded)
-            receipt = self._make_receipt(request, definition, ExecutionStatus.FAILED, None,
-                                         "EVIDENCE_BUDGET_EXCEEDED" if known_budget_failure else "ADAPTER_UNCERTAIN",
+            status = ExecutionStatus.FAILED if known_budget_failure else ExecutionStatus.MALFORMED_RESULT
+            receipt = self._make_receipt(request, definition, status, None,
+                                         "EVIDENCE_BUDGET_EXCEEDED" if known_budget_failure else "MALFORMED_RESULT",
                                          started, self._clock())
-            if action:
-                self._store.transition(request, "UNCERTAIN", self._clock(), receipt=receipt)
-            self._persist_receipt(request, receipt, {"uncertain": not known_budget_failure})
-            if action:
-                raise ActionUncertain(request.idempotency_key or request.request_id, receipt) from exc
+            self._persist_receipt(request, receipt, None)
             if known_budget_failure:
                 raise GatewayError(f"tool result exceeded the authorized evidence budget; receipt "
                                    f"{receipt.receipt_id} records the rejection") from exc
-            raise GatewayError(f"READ adapter failed; receipt {receipt.receipt_id} records the failure") from exc
-        completed = self._clock()
-        receipt = self._make_receipt(request, definition, ExecutionStatus.SUCCEEDED, result, None, started, completed)
-        try:
-            if action:
-                self._store.transition(request, "COMMITTED", completed, receipt=receipt, result=result)
-            self._persist_receipt(request, receipt, result)
-            if action:
-                self._store.transition(request, "VERIFIED", self._clock(), receipt=receipt, result=result)
-        except Exception as exc:
-            if action:
-                self._store.uncertain(request, self._clock())
-                raise ActionUncertain(request.idempotency_key or request.request_id, receipt) from exc
-            raise
+            raise GatewayError(f"tool returned a malformed result; receipt {receipt.receipt_id} records it") from exc
+        receipt = self._make_receipt(request, definition, ExecutionStatus.SUCCEEDED, result, None, started,
+                                     self._clock())
+        self._persist_receipt(request, receipt, result)
         return GatewayResult(result, receipt)
+
+    def execute_action(self, request: ToolRequest, credential_signature: str | bytes) -> ActionResult:
+        """Supervisor-only ``case_action``. The ACTION grant, expiry, verb, approval, role, operation_id replay and
+        expected_version are all revalidated inside one sink transaction; every denial is audited."""
+        now = self._clock()
+        request = request.revalidate()
+        if (request.tool_id, request.operation_id) != ("case_action", "execute"):
+            self._deny(request, "TOOL_NOT_PERMITTED")
+            raise AuthorizationDenied("execute_action only accepts case_action:execute")
+        requester_type = self._authenticate_actor(request, credential_signature)
+        if requester_type is not PrincipalType.SUPERVISOR:
+            self._deny(request, "ACTION_ROLE_DENIED")
+            raise ActionDenied("ACTION_ROLE_DENIED", "only the supervisor may request case_action")
+        try:
+            self._registry.verify_integrity(self._trust_store, now)
+        except RegistryIntegrityError as exc:
+            self._deny(request, "REGISTRY_INTEGRITY")
+            raise AuthorizationDenied(f"tool registry integrity failure: {exc}") from exc
+        definition = self._registry.get(request.tool_id)
+        operation = None if definition is None else definition.operation(request.operation_id)
+        if definition is None or not definition.enabled_status or operation is None:
+            self._deny(request, "TOOL_UNAVAILABLE")
+            raise AuthorizationDenied("case_action is not enabled in the signed registry")
+        schema = definition.schema_for(request.operation_id)
+        problems = list(() if schema is None else schema.validate_arguments(request.arguments))
+        if request.idempotency_key is None or request.idempotency_key != request.arguments.get("operation_id"):
+            problems.append("idempotency_key must equal operation_id")
+        if problems:
+            self._deny(request, "INVALID_ARGUMENTS")
+            raise AuthorizationDenied("invalid arguments: " + "; ".join(problems))
+        self._audit_request(request)
+
+        def make_receipt(status: ExecutionStatus, result: dict[str, Any] | None, error: str | None) -> ToolReceipt:
+            return self._make_receipt(request, definition, status, result, error, now, self._clock())
+
+        try:
+            outcome = self._store.commit_case_action(request, requester_type=requester_type, now=now,
+                                                     make_receipt=make_receipt)
+        except ActionDenied as exc:
+            self._deny(request, exc.code)
+            raise
+        except DuplicateAction:
+            self._deny(request, "OPERATION_ID_CONFLICT")
+            raise
+        applied = outcome.outcome == "APPLIED"
+        if outcome.replayed:
+            self._audit_decision(request, applied, ("IDEMPOTENT_REPLAY", *((outcome.code,) if outcome.code else ())))
+        else:
+            codes = ("ACTION_GRANT_VERIFIED",) + (
+                ("HUMAN_APPROVAL_VERIFIED",) if request.arguments["action"] == ActionVerb.ISOLATE else ())
+            self._audit_decision(request, applied, codes if applied else (outcome.code,))
+            self._persist_receipt(request, outcome.receipt, None)
+        if not applied:
+            raise ActionDenied(outcome.code, "the case changed after this action was evaluated",
+                               receipt=outcome.receipt, replayed=outcome.replayed)
+        return ActionResult(outcome.result, outcome.receipt, outcome.replayed)
 
     def assert_assignment_active(self, assignment: AgentAssignment, grant: MissionGrant) -> None:
         """Recheck a worker's authorization after a long model call without exposing any adapter."""
@@ -576,22 +866,21 @@ class SecureToolGateway:
         if not verify_ed25519(public, raw, worker_auth_message(request)):
             raise WorkerCredentialError("worker credential signature is invalid")
 
-    @staticmethod
-    def _validate_approvals(request: ToolRequest, requirements: tuple, approvals: tuple[HumanApproval, ...],
-                            now: datetime) -> None:
-        seen: set[str] = set()
-        valid = []
-        for raw in approvals:
-            approval = raw if isinstance(raw, HumanApproval) else HumanApproval.model_validate(raw)
-            if (approval.approver_id in seen or approval.request_digest != request.request_digest()
-                    or approval.approved_at > now or approval.expires_at <= now):
-                raise AuthorizationDenied("human approval is stale, duplicated, or bound to another request")
-            seen.add(approval.approver_id)
-            valid.append(approval)
-        for requirement in requirements:
-            eligible = {a.approver_id for a in valid if a.approver_role in requirement.approver_roles}
-            if len(eligible) < requirement.minimum_approvals:
-                raise AuthorizationDenied(f"approval requirement {requirement.requirement_id} is unmet")
+    def _authenticate_actor(self, request: ToolRequest, signature: str | bytes) -> PrincipalType:
+        """Authenticate a supervisor or a worker credential and return which kind of principal signed."""
+        if request.worker_id in self._supervisor_keys:
+            public, kind = self._supervisor_keys[request.worker_id], PrincipalType.SUPERVISOR
+        elif request.worker_id in self._worker_keys:
+            public, kind = self._worker_keys[request.worker_id], PrincipalType.WORKER
+        else:
+            raise WorkerCredentialError("requester has no registered cryptographic credential")
+        try:
+            raw = b64url_decode(signature) if isinstance(signature, str) else signature
+        except ValueError as exc:
+            raise WorkerCredentialError("credential signature is malformed") from exc
+        if not verify_ed25519(public, raw, worker_auth_message(request)):
+            raise WorkerCredentialError("credential signature is invalid")
+        return kind
 
     def _check_authorization(self, request: ToolRequest, assignment: AgentAssignment, grant: MissionGrant,
                              now: datetime) -> None:
@@ -625,6 +914,18 @@ class SecureToolGateway:
             self._deny(request, "REQUEST_FROM_FUTURE")
             raise AuthorizationDenied("request timestamp is in the future")
 
+    def _check_source_scope(self, request: ToolRequest, assignment: AgentAssignment) -> None:
+        """Deny (and audit) any log read outside the sources assigned to this worker's role."""
+        if request.tool_id != "log_search" or not is_source_scoped(assignment.authorized_scope):
+            return
+        source = request.arguments.get("source")
+        if source is None:
+            self._deny(request, "SOURCE_REQUIRED")
+            raise AuthorizationDenied("source-scoped assignment must name the source it reads")
+        if source not in permitted_sources(assignment.authorized_scope, assignment.worker_role):
+            self._deny(request, "SOURCE_OUT_OF_SCOPE")
+            raise AuthorizationDenied(f"source {source!r} is not assigned to role {assignment.worker_role}")
+
     def _audit_request(self, request: ToolRequest) -> None:
         if self._recorder is not None:
             self._recorder.tool_request(request, self._signer.principal)
@@ -642,6 +943,13 @@ class SecureToolGateway:
                              status=status, result=result, error_code=error, started_at=started,
                              completed_at=completed, policy_version=definition.policy_version, signer=self._signer)
 
+    def _tool_failed(self, request: ToolRequest, definition: ToolDefinition, code: str, started: datetime, *,
+                     attempts: int, retry_blocked: bool = False) -> None:
+        status = ExecutionStatus.TIMEOUT if code == "TOOL_TIMEOUT" else ExecutionStatus.FAILED
+        receipt = self._make_receipt(request, definition, status, None, code, started, self._clock())
+        self._persist_receipt(request, receipt, None)
+        raise ToolCallFailed(code, attempts=attempts, receipt=receipt, retry_blocked=retry_blocked)
+
     def _persist_receipt(self, request: ToolRequest, receipt: ToolReceipt, result: Any) -> None:
         self._store.store_result(request, receipt, result)
         if self._evidence is not None:
@@ -658,7 +966,7 @@ def worker_signature(signer: Signer, request: ToolRequest) -> str:
 
 
 __all__ = [
-    "ActionUncertain", "AuthorizationDenied", "BudgetExceeded", "DuplicateAction", "GatewayError",
+    "ActionDenied", "ActionResult", "ActionUncertain", "DEFAULT_TOOL_TIMEOUT_SECONDS", "ToolCallFailed", "AuthorizationDenied", "BudgetExceeded", "DuplicateAction", "GatewayError",
     "GatewayResult", "GatewayStore", "GrantStatusStore", "SecureToolGateway", "WorkerCredentialError",
     "worker_auth_message", "worker_signature",
 ]

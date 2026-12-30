@@ -5,6 +5,7 @@ ToolDefinitions through ToolRegistry.register in exactly the same way.
 """
 from __future__ import annotations
 
+from gamis.schemas.action import ACTION_VERBS
 from gamis.schemas.common import ApprovalType, PermissionClass, Principal, RiskLevel
 from gamis.schemas.policy import ApprovalRequirement, PolicyVersion
 from gamis.schemas.tools import (ArgumentSpec, ArgumentType, OperationArgumentSchema, ToolDefinition, ToolOperation)
@@ -45,17 +46,24 @@ def sample_tool_definitions(policy_version: PolicyVersion) -> tuple[ToolDefiniti
         policy_version=policy_version)
     case_action = ToolDefinition(
         tool_id=MockCaseAction.name, name="Case action (synthetic)", version="1.0.0",
-        description="State-changing action double. Disabled by default, as in P0.",
+        description=("Simulated case write: review, restrict (15-minute expiry) or isolate (human approval). "
+                     "Supervisor-only through the gateway; disabled by default."),
         permission_class=PermissionClass(MockCaseAction.kind),
         supported_operations=(ToolOperation(operation_id="execute", description="Execute an action",
                                             permission_class=PermissionClass.ACTION),),
         argument_schemas=(OperationArgumentSchema(operation_id="execute", arguments=(
-            _text("action", True, "Action verb"), _text("target", True, "Action target"))),),
+            _text("case_id", True, "Case the action applies to"),
+            ArgumentSpec(name="action", type=ArgumentType.STRING, required=True, description="Action verb",
+                         enum=ACTION_VERBS),
+            _text("justification_ref", True, "Evaluated EvidenceBundle or gating decision"),
+            ArgumentSpec(name="expected_version", type=ArgumentType.INTEGER, required=True,
+                         description="Case version the caller evaluated", minimum=0, maximum=1_000_000_000),
+            _text("operation_id", True, "Logical idempotency key"))),),
         risk_classification=RiskLevel.HIGH,
         approval_requirements=(ApprovalRequirement(
             requirement_id="case-action-human-approval", approval_type=ApprovalType.HUMAN_APPROVAL,
             applies_to=PermissionClass.ACTION, tool_id=MockCaseAction.name, approver_roles=("mission-owner",),
-            minimum_approvals=1, description="Every action requires human approval"),),
+            minimum_approvals=1, description="isolate requires explicit human approval on its ACTION grant"),),
         enabled_status=False, policy_version=policy_version)
     return (log_search, intel_lookup, case_action)
 

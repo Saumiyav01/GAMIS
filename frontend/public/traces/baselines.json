@@ -1,0 +1,288 @@
+{
+  "budgets": {
+    "worker_cap": 3,
+    "case_cap": 8
+  },
+  "cases": [
+    {
+      "case": "ENG-07/normal",
+      "should_escalate": true
+    },
+    {
+      "case": "ENG-07/conflict",
+      "should_escalate": false
+    }
+  ],
+  "escalation_rule": "k >= 2 independent witnessed families and no change-schedule window covering the activity (same rule for every selector)",
+  "table": [
+    {
+      "selector": "incident_only",
+      "label": "Incident-source-only",
+      "reads": [
+        "edr",
+        "idp"
+      ],
+      "calls_per_case": [
+        2,
+        2
+      ],
+      "k_per_case": [
+        1,
+        1
+      ],
+      "false_escalations": 0,
+      "missed_or_partial": 1,
+      "correct_resolutions": 1,
+      "cases": 2,
+      "mean_latency_ms": 828.0
+    },
+    {
+      "selector": "witness_first",
+      "label": "Witness-first",
+      "reads": [
+        "ckpt",
+        "dash",
+        "edr"
+      ],
+      "calls_per_case": [
+        3,
+        3
+      ],
+      "k_per_case": [
+        2,
+        2
+      ],
+      "false_escalations": 1,
+      "missed_or_partial": 0,
+      "correct_resolutions": 1,
+      "cases": 2,
+      "mean_latency_ms": 1047.0
+    },
+    {
+      "selector": "greedy",
+      "label": "Generic greedy (no family skip)",
+      "reads": [
+        "chg",
+        "ckpt",
+        "dash",
+        "edr",
+        "fwd",
+        "idp"
+      ],
+      "calls_per_case": [
+        6,
+        6
+      ],
+      "k_per_case": [
+        2,
+        2
+      ],
+      "false_escalations": 0,
+      "missed_or_partial": 0,
+      "correct_resolutions": 2,
+      "cases": 2,
+      "mean_latency_ms": 1711.0
+    },
+    {
+      "selector": "gated_planner",
+      "label": "GAMIS gated planner (ours)",
+      "reads": [
+        "chg",
+        "ckpt",
+        "edr",
+        "idp"
+      ],
+      "calls_per_case": [
+        4,
+        4
+      ],
+      "k_per_case": [
+        2,
+        2
+      ],
+      "false_escalations": 0,
+      "missed_or_partial": 0,
+      "correct_resolutions": 2,
+      "cases": 2,
+      "mean_latency_ms": 1335.5
+    }
+  ],
+  "runs": [
+    {
+      "selector": "incident_only",
+      "case": "ENG-07/normal",
+      "reads": [
+        "edr",
+        "idp"
+      ],
+      "calls": 2,
+      "k": 1,
+      "escalated": false,
+      "should_escalate": true,
+      "false_escalation": false,
+      "missed_escalation": true,
+      "correct": false,
+      "saw_schedule": false,
+      "mission_status": "complete",
+      "latency_ms": 656.0,
+      "deficits": [
+        "insufficient_independent_families",
+        "missing_acquisition_witness"
+      ]
+    },
+    {
+      "selector": "incident_only",
+      "case": "ENG-07/conflict",
+      "reads": [
+        "edr",
+        "idp"
+      ],
+      "calls": 2,
+      "k": 1,
+      "escalated": false,
+      "should_escalate": false,
+      "false_escalation": false,
+      "missed_escalation": false,
+      "correct": true,
+      "saw_schedule": false,
+      "mission_status": "complete",
+      "latency_ms": 1000.0,
+      "deficits": [
+        "insufficient_independent_families",
+        "missing_acquisition_witness"
+      ]
+    },
+    {
+      "selector": "witness_first",
+      "case": "ENG-07/normal",
+      "reads": [
+        "ckpt",
+        "dash",
+        "edr"
+      ],
+      "calls": 3,
+      "k": 2,
+      "escalated": true,
+      "should_escalate": true,
+      "false_escalation": false,
+      "missed_escalation": false,
+      "correct": true,
+      "saw_schedule": false,
+      "mission_status": "complete",
+      "latency_ms": 969.0,
+      "deficits": []
+    },
+    {
+      "selector": "witness_first",
+      "case": "ENG-07/conflict",
+      "reads": [
+        "ckpt",
+        "dash",
+        "edr"
+      ],
+      "calls": 3,
+      "k": 2,
+      "escalated": true,
+      "should_escalate": false,
+      "false_escalation": true,
+      "missed_escalation": false,
+      "correct": false,
+      "saw_schedule": false,
+      "mission_status": "complete",
+      "latency_ms": 1125.0,
+      "deficits": []
+    },
+    {
+      "selector": "greedy",
+      "case": "ENG-07/normal",
+      "reads": [
+        "chg",
+        "ckpt",
+        "dash",
+        "edr",
+        "fwd",
+        "idp"
+      ],
+      "calls": 6,
+      "k": 2,
+      "escalated": true,
+      "should_escalate": true,
+      "false_escalation": false,
+      "missed_escalation": false,
+      "correct": true,
+      "saw_schedule": true,
+      "mission_status": "complete",
+      "latency_ms": 1719.0,
+      "deficits": []
+    },
+    {
+      "selector": "greedy",
+      "case": "ENG-07/conflict",
+      "reads": [
+        "chg",
+        "ckpt",
+        "dash",
+        "edr",
+        "fwd",
+        "idp"
+      ],
+      "calls": 6,
+      "k": 2,
+      "escalated": false,
+      "should_escalate": false,
+      "false_escalation": false,
+      "missed_escalation": false,
+      "correct": true,
+      "saw_schedule": true,
+      "mission_status": "complete",
+      "latency_ms": 1703.0,
+      "deficits": [
+        "unresolved_counterevidence"
+      ]
+    },
+    {
+      "selector": "gated_planner",
+      "case": "ENG-07/normal",
+      "reads": [
+        "chg",
+        "ckpt",
+        "edr",
+        "idp"
+      ],
+      "calls": 4,
+      "k": 2,
+      "escalated": true,
+      "should_escalate": true,
+      "false_escalation": false,
+      "missed_escalation": false,
+      "correct": true,
+      "saw_schedule": true,
+      "mission_status": "complete",
+      "latency_ms": 1156.0,
+      "deficits": []
+    },
+    {
+      "selector": "gated_planner",
+      "case": "ENG-07/conflict",
+      "reads": [
+        "chg",
+        "ckpt",
+        "edr",
+        "idp"
+      ],
+      "calls": 4,
+      "k": 2,
+      "escalated": false,
+      "should_escalate": false,
+      "false_escalation": false,
+      "missed_escalation": false,
+      "correct": true,
+      "saw_schedule": true,
+      "mission_status": "complete",
+      "latency_ms": 1515.0,
+      "deficits": [
+        "unresolved_counterevidence"
+      ]
+    }
+  ]
+}

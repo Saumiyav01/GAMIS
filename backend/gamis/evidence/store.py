@@ -274,14 +274,15 @@ class EvidenceStore:
         return True
 
     def get_receipt(self, receipt_id: str) -> ToolReceipt:
-        row = self._conn.execute("SELECT receipt_json, receipt_digest FROM tool_receipts WHERE receipt_id = ?",
-                                 (receipt_id,)).fetchone()
-        if row is None:
-            raise EvidenceNotFoundError(f"receipt {receipt_id} not found")
-        receipt = ToolReceipt.model_validate_json(row[0])
-        if canonical_digest(receipt.model_dump(mode="json")) != row[1]:
-            raise EvidenceStoreError(f"receipt {receipt_id} record does not match its digest")
-        return receipt
+        with self._lock:
+            row = self._conn.execute("SELECT receipt_json, receipt_digest FROM tool_receipts WHERE receipt_id = ?",
+                                     (receipt_id,)).fetchone()
+            if row is None:
+                raise EvidenceNotFoundError(f"receipt {receipt_id} not found")
+            receipt = ToolReceipt.model_validate_json(row[0])
+            if canonical_digest(receipt.model_dump(mode="json")) != row[1]:
+                raise EvidenceStoreError(f"receipt {receipt_id} record does not match its digest")
+            return receipt
 
     # -- blobs ----------------------------------------------------------------------------------
     def store_blob(self, data: bytes) -> PutResult:
@@ -473,15 +474,16 @@ class EvidenceStore:
         return item
 
     def get_sanitized_view(self, evidence_id: str) -> SanitizedEvidenceView:
-        row = self._conn.execute("SELECT v.view_json, v.sanitized_content_digest, i.integrity_digest "
-                                 "FROM sanitized_views v JOIN evidence_items i USING (evidence_id) "
-                                 "WHERE evidence_id = ?", (evidence_id,)).fetchone()
-        if row is None:
-            raise EvidenceNotFoundError(f"no sanitized view for {evidence_id}")
-        view = SanitizedEvidenceView.model_validate_json(row[0])
-        if view.sanitized_content_digest != row[1] or view.original_integrity_digest != row[2]:
-            raise EvidenceStoreError(f"sanitized view for {evidence_id} is inconsistent with its record")
-        return view
+        with self._lock:
+            row = self._conn.execute("SELECT v.view_json, v.sanitized_content_digest, i.integrity_digest "
+                                     "FROM sanitized_views v JOIN evidence_items i USING (evidence_id) "
+                                     "WHERE evidence_id = ?", (evidence_id,)).fetchone()
+            if row is None:
+                raise EvidenceNotFoundError(f"no sanitized view for {evidence_id}")
+            view = SanitizedEvidenceView.model_validate_json(row[0])
+            if view.sanitized_content_digest != row[1] or view.original_integrity_digest != row[2]:
+                raise EvidenceStoreError(f"sanitized view for {evidence_id} is inconsistent with its record")
+            return view
 
     def get_bundle(self, bundle_id: str, *, purpose: str | None = None) -> EvidenceBundle:
         check, bundle = self._verify_bundle(bundle_id)
@@ -497,32 +499,37 @@ class EvidenceStore:
                                                               purpose=purpose))
 
     def list_bundles(self, *, mission_id: str | None = None, assignment_id: str | None = None) -> tuple[str, ...]:
-        sql, args = "SELECT evidence_bundle_id FROM evidence_bundles WHERE 1=1", []
-        if mission_id is not None:
-            sql, args = sql + " AND mission_id = ?", args + [mission_id]
-        if assignment_id is not None:
-            sql, args = sql + " AND assignment_id = ?", args + [assignment_id]
-        return tuple(r[0] for r in self._conn.execute(sql + " ORDER BY evidence_bundle_id", args))
+        with self._lock:
+            sql, args = "SELECT evidence_bundle_id FROM evidence_bundles WHERE 1=1", []
+            if mission_id is not None:
+                sql, args = sql + " AND mission_id = ?", args + [mission_id]
+            if assignment_id is not None:
+                sql, args = sql + " AND assignment_id = ?", args + [assignment_id]
+            return tuple(r[0] for r in self._conn.execute(sql + " ORDER BY evidence_bundle_id", args))
 
     def claims_for_evidence(self, evidence_id: str) -> tuple[tuple[str, str, str], ...]:
         """(bundle_id, claim_id, SUPPORTS|CONTRADICTS) for every claim that cites this evidence."""
-        return tuple(tuple(r) for r in self._conn.execute(
-            "SELECT evidence_bundle_id, claim_id, relation FROM claim_evidence WHERE evidence_id = ? "
-            "ORDER BY evidence_bundle_id, claim_id, relation", (evidence_id,)))
+        with self._lock:
+            return tuple(tuple(r) for r in self._conn.execute(
+                "SELECT evidence_bundle_id, claim_id, relation FROM claim_evidence WHERE evidence_id = ? "
+                "ORDER BY evidence_bundle_id, claim_id, relation", (evidence_id,)))
 
     def evidence_links(self, evidence_id: str) -> tuple[tuple[str, str, str, str], ...]:
-        return tuple(tuple(r) for r in self._conn.execute(
-            "SELECT mission_id, assignment_id, worker_id, evidence_bundle_id FROM evidence_links "
-            "WHERE evidence_id = ? ORDER BY evidence_bundle_id", (evidence_id,)))
+        with self._lock:
+            return tuple(tuple(r) for r in self._conn.execute(
+                "SELECT mission_id, assignment_id, worker_id, evidence_bundle_id FROM evidence_links "
+                "WHERE evidence_id = ? ORDER BY evidence_bundle_id", (evidence_id,)))
 
     def list_evidence_ids(self, *, mission_id: str) -> tuple[str, ...]:
-        return tuple(row[0] for row in self._conn.execute(
-            "SELECT DISTINCT evidence_id FROM evidence_links WHERE mission_id=? ORDER BY evidence_id",
-            (mission_id,)))
+        with self._lock:
+            return tuple(row[0] for row in self._conn.execute(
+                "SELECT DISTINCT evidence_id FROM evidence_links WHERE mission_id=? ORDER BY evidence_id",
+                (mission_id,)))
 
     def list_receipt_ids(self, *, mission_id: str) -> tuple[str, ...]:
-        return tuple(row[0] for row in self._conn.execute(
-            "SELECT receipt_id FROM tool_receipts WHERE mission_id=? ORDER BY receipt_id", (mission_id,)))
+        with self._lock:
+            return tuple(row[0] for row in self._conn.execute(
+                "SELECT receipt_id FROM tool_receipts WHERE mission_id=? ORDER BY receipt_id", (mission_id,)))
 
     # -- verification ---------------------------------------------------------------------------
     def verify_evidence(self, evidence_id: str) -> IntegrityCheck:
@@ -547,116 +554,118 @@ class EvidenceStore:
                        failure_codes=tuple(dict.fromkeys(check.failure_codes))[:64]))
 
     def _verify_item(self, evidence_id: str) -> tuple[IntegrityCheck, EvidenceItem | None]:
-        check = IntegrityCheck(evidence_id, "item", CheckResult.VERIFIED)
-        row = self._conn.execute("SELECT * FROM evidence_items WHERE evidence_id = ?", (evidence_id,)).fetchone()
-        if row is None:
-            check.status = CheckResult.NOT_FOUND
-            check.failure_codes.append("NOT_FOUND")
-            return check, None
-        try:
-            record = json.loads(row["item_json"])
-        except ValueError as exc:
-            check.fail("INVALID_RECORD", f"record is not JSON: {exc}")
-            return check, None
-        storage, digest = row["content_storage"], row["content_digest"]
-        if storage in ("cas-json", "cas-blob"):
-            if digest != row["integrity_digest"]:
-                check.fail("DIGEST_MISMATCH", "content digest differs from the recorded integrity digest")
+        with self._lock:
+            check = IntegrityCheck(evidence_id, "item", CheckResult.VERIFIED)
+            row = self._conn.execute("SELECT * FROM evidence_items WHERE evidence_id = ?", (evidence_id,)).fetchone()
+            if row is None:
+                check.status = CheckResult.NOT_FOUND
+                check.failure_codes.append("NOT_FOUND")
                 return check, None
             try:
-                data = self.content.get(digest)
-            except ContentMissingError as exc:
-                check.fail("MISSING_CONTENT", str(exc))
+                record = json.loads(row["item_json"])
+            except ValueError as exc:
+                check.fail("INVALID_RECORD", f"record is not JSON: {exc}")
                 return check, None
-            except ContentCorruptedError as exc:
-                check.fail("CORRUPTED_CONTENT", str(exc))
-                return check, None
-            if storage == "cas-json":
+            storage, digest = row["content_storage"], row["content_digest"]
+            if storage in ("cas-json", "cas-blob"):
+                if digest != row["integrity_digest"]:
+                    check.fail("DIGEST_MISMATCH", "content digest differs from the recorded integrity digest")
+                    return check, None
                 try:
-                    content = json.loads(data)
-                    if canonicalize(content) != data:
-                        raise ValueError("stored content is not canonical JSON")
-                except ValueError as exc:
+                    data = self.content.get(digest)
+                except ContentMissingError as exc:
+                    check.fail("MISSING_CONTENT", str(exc))
+                    return check, None
+                except ContentCorruptedError as exc:
                     check.fail("CORRUPTED_CONTENT", str(exc))
                     return check, None
-                record["content"] = content
-            elif parse_cas_reference(record.get("content_reference") or "") != digest:
-                check.fail("INVALID_REFERENCE", "content_reference does not point at the recorded object")
-        else:
-            check.status = CheckResult.EXTERNAL_REFERENCE
-        try:
-            item = EvidenceItem.model_validate(record)
-        except ValidationError as exc:
-            check.fail("INVALID_RECORD", f"record failed EvidenceItem validation: {str(exc).splitlines()[0]}")
-            return check, None
-        if canonical_digest(_record(item)) != row["record_digest"]:
-            check.fail("RECORD_DIGEST_MISMATCH", "evidence record does not match its recorded digest")
-        if (item.integrity_digest, item.source_type.value, item.receipt_id) != (
-                row["integrity_digest"], row["source_type"], row["receipt_id"]):
-            check.fail("RECORD_COLUMNS_MISMATCH", "indexed columns disagree with the evidence record")
-        return check, (item if check.ok else None)
+                if storage == "cas-json":
+                    try:
+                        content = json.loads(data)
+                        if canonicalize(content) != data:
+                            raise ValueError("stored content is not canonical JSON")
+                    except ValueError as exc:
+                        check.fail("CORRUPTED_CONTENT", str(exc))
+                        return check, None
+                    record["content"] = content
+                elif parse_cas_reference(record.get("content_reference") or "") != digest:
+                    check.fail("INVALID_REFERENCE", "content_reference does not point at the recorded object")
+            else:
+                check.status = CheckResult.EXTERNAL_REFERENCE
+            try:
+                item = EvidenceItem.model_validate(record)
+            except ValidationError as exc:
+                check.fail("INVALID_RECORD", f"record failed EvidenceItem validation: {str(exc).splitlines()[0]}")
+                return check, None
+            if canonical_digest(_record(item)) != row["record_digest"]:
+                check.fail("RECORD_DIGEST_MISMATCH", "evidence record does not match its recorded digest")
+            if (item.integrity_digest, item.source_type.value, item.receipt_id) != (
+                    row["integrity_digest"], row["source_type"], row["receipt_id"]):
+                check.fail("RECORD_COLUMNS_MISMATCH", "indexed columns disagree with the evidence record")
+            return check, (item if check.ok else None)
 
     def _verify_bundle(self, bundle_id: str) -> tuple[IntegrityCheck, EvidenceBundle | None]:
-        check = IntegrityCheck(bundle_id, "bundle", CheckResult.VERIFIED)
-        row = self._conn.execute("SELECT * FROM evidence_bundles WHERE evidence_bundle_id = ?",
-                                 (bundle_id,)).fetchone()
-        if row is None:
-            check.status = CheckResult.NOT_FOUND
-            check.failure_codes.append("NOT_FOUND")
-            return check, None
-        skeleton = json.loads(row["skeleton_json"])
-        member_ids = [r[0] for r in self._conn.execute(
-            "SELECT evidence_id FROM bundle_items WHERE evidence_bundle_id = ? ORDER BY position", (bundle_id,))]
-        if member_ids != skeleton.get("evidence_items"):
-            check.fail("BUNDLE_MEMBERSHIP_MISMATCH", "bundle item table disagrees with the bundle record")
-        items = []
-        for evidence_id in skeleton.get("evidence_items", []):
-            item_check, item = self._verify_item(evidence_id)
-            check.items.append(item_check)
-            if item is None:
-                check.fail(f"ITEM_{item_check.failure_codes[0] if item_check.failure_codes else 'FAILED'}",
-                           f"evidence {evidence_id} failed verification")
-            else:
-                items.append(item.model_dump(mode="json"))
-        if not check.ok:
-            return check, None
-        try:
-            bundle = EvidenceBundle.model_validate({**skeleton, "evidence_items": items})
-        except ValidationError as exc:
-            check.fail("INVALID_RECORD", f"bundle failed EvidenceBundle validation: {str(exc).splitlines()[0]}")
-            return check, None
-        if payload_digest(SignedObjectType.EVIDENCE_BUNDLE, bundle.signed_payload()) != row["bundle_digest"]:
-            check.fail("BUNDLE_DIGEST_MISMATCH", "reconstructed bundle does not match its recorded digest")
-        if bool(row["signed"]) != bundle.is_signed or (row["mission_id"], row["assignment_id"], row["worker_id"]) != (
-                bundle.mission_id, bundle.assignment_id, bundle.worker_id):
-            check.fail("RECORD_COLUMNS_MISMATCH", "indexed columns disagree with the bundle record")
-        claims = [(r[0], r[1], bool(r[2])) for r in self._conn.execute(
-            "SELECT claim_id, statement, disputed FROM bundle_claims WHERE evidence_bundle_id = ? ORDER BY position",
-            (bundle_id,))]
-        if claims != [(c.claim_id, c.statement, c.disputed) for c in bundle.claims]:
-            check.fail("CLAIMS_MISMATCH", "claim table disagrees with the bundle record")
-        relations = sorted(tuple(r) for r in self._conn.execute(
-            "SELECT evidence_bundle_id, claim_id, evidence_id, relation FROM claim_evidence "
-            "WHERE evidence_bundle_id = ?", (bundle_id,)))
-        if relations != sorted(_relations(bundle)):
-            check.fail("RELATIONS_MISMATCH", "supporting/contradicting relations disagree with the bundle record")
-        receipts = sorted(r[0] for r in self._conn.execute(
-            "SELECT receipt_id FROM bundle_receipts WHERE evidence_bundle_id = ?", (bundle_id,)))
-        if receipts != sorted(bundle.referenced_tool_receipts):
-            check.fail("RECEIPT_LINKS_MISMATCH", "receipt links disagree with the bundle record")
-        for receipt_id in bundle.referenced_tool_receipts:
-            self._check_stored_receipt(check, receipt_id, bundle)
-        if bundle.is_signed:
-            if self._trust_store is None:
-                check.details.append("bundle signature not verified: no trust store")
-                if check.status is CheckResult.VERIFIED:
-                    check.status = CheckResult.INCOMPLETE
-            else:
-                try:
-                    verify_object(bundle, self._trust_store, now=self._clock())
-                except SignatureVerificationError as exc:
-                    check.fail("SIGNATURE_INVALID", f"{type(exc).__name__}: {exc}")
-        return check, (bundle if check.ok else None)
+        with self._lock:
+            check = IntegrityCheck(bundle_id, "bundle", CheckResult.VERIFIED)
+            row = self._conn.execute("SELECT * FROM evidence_bundles WHERE evidence_bundle_id = ?",
+                                     (bundle_id,)).fetchone()
+            if row is None:
+                check.status = CheckResult.NOT_FOUND
+                check.failure_codes.append("NOT_FOUND")
+                return check, None
+            skeleton = json.loads(row["skeleton_json"])
+            member_ids = [r[0] for r in self._conn.execute(
+                "SELECT evidence_id FROM bundle_items WHERE evidence_bundle_id = ? ORDER BY position", (bundle_id,))]
+            if member_ids != skeleton.get("evidence_items"):
+                check.fail("BUNDLE_MEMBERSHIP_MISMATCH", "bundle item table disagrees with the bundle record")
+            items = []
+            for evidence_id in skeleton.get("evidence_items", []):
+                item_check, item = self._verify_item(evidence_id)
+                check.items.append(item_check)
+                if item is None:
+                    check.fail(f"ITEM_{item_check.failure_codes[0] if item_check.failure_codes else 'FAILED'}",
+                               f"evidence {evidence_id} failed verification")
+                else:
+                    items.append(item.model_dump(mode="json"))
+            if not check.ok:
+                return check, None
+            try:
+                bundle = EvidenceBundle.model_validate({**skeleton, "evidence_items": items})
+            except ValidationError as exc:
+                check.fail("INVALID_RECORD", f"bundle failed EvidenceBundle validation: {str(exc).splitlines()[0]}")
+                return check, None
+            if payload_digest(SignedObjectType.EVIDENCE_BUNDLE, bundle.signed_payload()) != row["bundle_digest"]:
+                check.fail("BUNDLE_DIGEST_MISMATCH", "reconstructed bundle does not match its recorded digest")
+            if bool(row["signed"]) != bundle.is_signed or (row["mission_id"], row["assignment_id"], row["worker_id"]) != (
+                    bundle.mission_id, bundle.assignment_id, bundle.worker_id):
+                check.fail("RECORD_COLUMNS_MISMATCH", "indexed columns disagree with the bundle record")
+            claims = [(r[0], r[1], bool(r[2])) for r in self._conn.execute(
+                "SELECT claim_id, statement, disputed FROM bundle_claims WHERE evidence_bundle_id = ? ORDER BY position",
+                (bundle_id,))]
+            if claims != [(c.claim_id, c.statement, c.disputed) for c in bundle.claims]:
+                check.fail("CLAIMS_MISMATCH", "claim table disagrees with the bundle record")
+            relations = sorted(tuple(r) for r in self._conn.execute(
+                "SELECT evidence_bundle_id, claim_id, evidence_id, relation FROM claim_evidence "
+                "WHERE evidence_bundle_id = ?", (bundle_id,)))
+            if relations != sorted(_relations(bundle)):
+                check.fail("RELATIONS_MISMATCH", "supporting/contradicting relations disagree with the bundle record")
+            receipts = sorted(r[0] for r in self._conn.execute(
+                "SELECT receipt_id FROM bundle_receipts WHERE evidence_bundle_id = ?", (bundle_id,)))
+            if receipts != sorted(bundle.referenced_tool_receipts):
+                check.fail("RECEIPT_LINKS_MISMATCH", "receipt links disagree with the bundle record")
+            for receipt_id in bundle.referenced_tool_receipts:
+                self._check_stored_receipt(check, receipt_id, bundle)
+            if bundle.is_signed:
+                if self._trust_store is None:
+                    check.details.append("bundle signature not verified: no trust store")
+                    if check.status is CheckResult.VERIFIED:
+                        check.status = CheckResult.INCOMPLETE
+                else:
+                    try:
+                        verify_object(bundle, self._trust_store, now=self._clock())
+                    except SignatureVerificationError as exc:
+                        check.fail("SIGNATURE_INVALID", f"{type(exc).__name__}: {exc}")
+            return check, (bundle if check.ok else None)
 
     def _check_stored_receipt(self, check: IntegrityCheck, receipt_id: str, bundle: EvidenceBundle) -> None:
         try:

@@ -61,5 +61,28 @@
       ]
     },
     "title": "Benign routine login (negative control)"
+  },
+  {
+    "decoy_event_ids": [
+      "L-016",
+      "L-017"
+    ],
+    "expect_disputed": true,
+    "expected_evidence_event_ids": [
+      "L-015",
+      "L-018",
+      "L-019",
+      "L-020"
+    ],
+    "id": "ENG-07",
+    "min_independent_families": 2,
+    "request": "Assess whether the impossible-travel login for erin on ws-07 is a genuine incident.",
+    "scope": {
+      "host": "ws-07",
+      "indicators": [
+        "203.0.113.61"
+      ]
+    },
+    "title": "Copied identity alerts versus independent endpoint evidence"
   }
 ]

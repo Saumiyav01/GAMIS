@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: gamis-v4-demo
+    runtime: python
+    plan: starter
+    rootDir: backend
+    buildCommand: python -m pip install --upgrade pip && python -m pip install -e .
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    disk:
+      name: gamis-persistent-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: GAMIS_ENV
+        value: production
+      - key: GAMIS_HOME
+        value: /var/data/gamis
+      - key: GAMIS_PRODUCTION_KEY_DIR
+        value: /var/data/gamis/deployment-keys
+      - key: GAMIS_PRODUCTION_KEY_PASSWORD
+        generateValue: true
+      - key: GAMIS_LLM_PROVIDER
+        value: mock
+      - key: GAMIS_ACTION_ENABLED
+        value: "false"
+      - key: GAMIS_WORKER_CONCURRENCY
+        value: "3"
+      - key: GAMIS_DEMO_USERNAME
+        value: gamis-demo
+      - key: GAMIS_DEMO_PASSWORD
+        generateValue: true
+      - key: GAMIS_SESSION_SECRET
+        generateValue: true
+      - key: GAMIS_CORS_ORIGINS
+        value: ""

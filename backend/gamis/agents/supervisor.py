@@ -2,30 +2,39 @@
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import datetime, timedelta
-from typing import Callable, Mapping
+from typing import Any, Callable, Mapping
 
 from gamis.agents.models import (InvestigationReport, LLMClaim, LLMFinalAssessment, MissionPlan,
                                  MissionTask, WorkerReport)
 from gamis.authority.service import AssignmentProposalPort
+from gamis.gateway import ActionResult, worker_signature
 from gamis.llm.provider import LLMProvider
 from gamis.schemas.assignment import AgentAssignment
 from gamis.schemas.common import PermissionClass, Principal, PrincipalType
 from gamis.schemas.mission import MissionGrant
 from gamis.schemas.policy import ResourceLimits, StoppingCondition, ToolCallLimit
+from gamis.schemas.tools import ToolRequest
+from gamis.schemas.separation import WORKER_TOOL_CALL_CAP, is_source_scoped, permitted_sources, role_scope_entries
 
 Clock = Callable[[], datetime]
+NO_ACTION_GRANT = "NO-ACTION-GRANT"
 
 
 class Supervisor:
     def __init__(self, *, provider: LLMProvider, model: str, authority: AssignmentProposalPort,
                  worker_by_role: Mapping[str, str], clock: Clock, provider_name: str = "ollama",
-                 worker_model: str | None = None, worker_models: Mapping[str, str] | None = None):
+                 worker_model: str | None = None, worker_models: Mapping[str, str] | None = None,
+                 action_gateway: Any = None, action_signer: Any = None):
         self._provider, self._model, self._authority = provider, model, authority
         self._workers, self._clock = dict(worker_by_role), clock
         self._provider_name, self._worker_model = provider_name, worker_model or model
         self._worker_models = dict(worker_models or {})
         self.identity = Principal(principal_id="supervisor-local", principal_type=PrincipalType.SUPERVISOR)
+        if action_signer is not None and action_signer.principal != self.identity:
+            raise ValueError("supervisor action credential does not match the supervisor identity")
+        self._action_gateway, self._action_signer, self._action_sequence = action_gateway, action_signer, 0
 
     def decompose(self, objective: str) -> MissionPlan:
         prompt = (
@@ -48,6 +57,29 @@ class Supervisor:
             raise ValueError("Analysis and Verification tasks must depend on their preceding worker findings")
         return plan
 
+    @staticmethod
+    def prune_unassigned_roles(plan: MissionPlan, grant: MissionGrant) -> MissionPlan:
+        """Drop tasks whose role has no sources in a source-scoped grant: they get no assignment and no calls.
+
+        Dependencies on a dropped task are replaced by that task's own (already resolved) dependencies, so the
+        remaining plan stays ordered. Unscoped (legacy) grants are returned unchanged.
+        """
+        if not is_source_scoped(grant.authorized_scope):
+            return plan
+        dropped = {t.task_id for t in plan.tasks if not permitted_sources(grant.authorized_scope, t.worker_role)}
+        if not dropped:
+            return plan
+        resolved: dict[str, tuple[str, ...]] = {}
+        kept = []
+        for task in plan.tasks:
+            deps = tuple(dict.fromkeys(x for d in task.depends_on for x in (resolved[d] if d in dropped else (d,))))
+            resolved[task.task_id] = deps
+            if task.task_id not in dropped:
+                kept.append(task.model_copy(update={"depends_on": deps}))
+        if not kept:
+            raise ValueError("source-scoped mission assigns sources to no role")
+        return MissionPlan(tasks=tuple(kept))
+
     def issue_assignment(self, task: MissionTask, grant: MissionGrant) -> AgentAssignment:
         """Convert an LLM task into a fixed READ-only proposal; Authority alone signs it."""
         now = self._clock()
@@ -56,6 +88,14 @@ class Supervisor:
         tools = tuple(sorted({p.tool_id for p in operations}))
         if not tools or not operations:
             raise ValueError("mission grant has no supported READ operations for synthetic investigation")
+        if is_source_scoped(grant.authorized_scope) and not permitted_sources(grant.authorized_scope,
+                                                                               task.worker_role):
+            raise ValueError(f"role {task.worker_role} has no sources assigned in this source-scoped mission")
+        sources = permitted_sources(grant.authorized_scope, task.worker_role)
+        # Size the budget to the work (authority caps the SUM of assignment limits at the case ceiling of 8):
+        # one read per assigned source, else search + intel (follow-up re-check: search only). Never above 3.
+        calls = min(WORKER_TOOL_CALL_CAP, len(sources) if sources
+                    else 1 if task.task_id == "followup-verification-gap" else 2)
         assignment_id = f"ASG-{grant.mission_id}-{task.task_id}"
         proposal = AgentAssignment.model_validate({
             "assignment_id": assignment_id, "mission_id": grant.mission_id, "grant_id": grant.grant_id,
@@ -63,13 +103,13 @@ class Supervisor:
             "task_objective": task.objective, "task_description": f"{task.objective} Success criteria: "
                                                                   + "; ".join(task.success_criteria),
             "success_criteria": task.success_criteria, "permitted_tools": tools,
-            "authorized_scope": grant.authorized_scope,
+            "authorized_scope": role_scope_entries(grant.authorized_scope, task.worker_role),
             "permitted_operations": operations, "forbidden_actions": ("case_action", "all ACTION operations"),
             "permission_class": PermissionClass.READ,
-            "resource_limits": ResourceLimits(max_tool_calls=20, max_wall_clock_seconds=600,
+            "resource_limits": ResourceLimits(max_tool_calls=calls, max_wall_clock_seconds=600,
                                               max_tokens=8_000, max_cost_units=20,
                                               max_evidence_bytes=100_000),
-            "tool_call_limits": tuple(ToolCallLimit(tool_id=tool, max_calls=10) for tool in tools),
+            "tool_call_limits": tuple(ToolCallLimit(tool_id=tool, max_calls=calls) for tool in tools),
             "required_evidence": grant.evidence_requirements,
             "stopping_conditions": (StoppingCondition(condition_id="stop-budget",
                                                        condition_type="RESOURCE_EXHAUSTED",
@@ -119,6 +159,24 @@ class Supervisor:
             limitations=limitations, confidence=assessment.confidence, active_provider=self._provider_name,
             supervisor_model=self._model, worker_model=self._worker_model,
             worker_models=self._worker_models or None)
+
+    def request_case_action(self, *, mission_id: str, case_id: str, action: str, justification_ref: str,
+                            expected_version: int, operation_id: str,
+                            action_grant_id: str | None = None) -> ActionResult:
+        """Request a simulated case action. Only the supervisor holds this channel, and it goes through the
+        gateway's ``execute_action``; the gateway alone decides (grant, expiry, approval, version, replay)."""
+        if self._action_gateway is None or self._action_signer is None:
+            raise RuntimeError("this supervisor has no gateway action channel configured")
+        request = ToolRequest(
+            request_id=f"REQ-{uuid.uuid4().hex}", mission_id=mission_id,
+            assignment_id=action_grant_id or NO_ACTION_GRANT, worker_id=self.identity.principal_id,
+            tool_id="case_action", operation_id="execute",
+            arguments={"case_id": case_id, "action": action, "justification_ref": justification_ref,
+                       "expected_version": expected_version, "operation_id": operation_id},
+            requested_at=self._clock(), correlation_id=f"CORR-{mission_id}", sequence_number=self._action_sequence,
+            idempotency_key=operation_id)
+        self._action_sequence += 1
+        return self._action_gateway.execute_action(request, worker_signature(self._action_signer, request))
 
     @staticmethod
     def should_request_followup(reports: tuple[WorkerReport, ...]) -> bool:

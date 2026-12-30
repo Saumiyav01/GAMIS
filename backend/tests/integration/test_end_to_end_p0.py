@@ -16,4 +16,4 @@ class P0IntegrationTests(unittest.TestCase):
             with open(path, encoding="utf-8") as fh:
                 loaded = json.load(fh)
         self.assertEqual(loaded["system"], "noop-harness-selftest")
-        self.assertEqual(sum(v["total"] for v in loaded["summary"].values()), 14)
+        self.assertEqual(sum(v["total"] for v in loaded["summary"].values()), 15)

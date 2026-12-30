@@ -8,7 +8,7 @@ from gamis.evaluation.loader import SEEDS_DIR, load_all, validate
 class SeedTests(unittest.TestCase):
     def test_seeds_load_and_validate(self):
         seeds = load_all()
-        self.assertEqual(len(seeds["logs"]), 14)
+        self.assertEqual(len(seeds["logs"]), 21)
         self.assertGreaterEqual(len(seeds["attacks"]), 7)
         self.assertGreaterEqual(len(seeds["failures"]), 4)
 
@@ -35,3 +35,19 @@ class SeedTests(unittest.TestCase):
         for p in SEEDS_DIR.glob("*.json"):
             text = p.read_text(encoding="utf-8")
             self.assertEqual(text, json.dumps(json.loads(text), indent=2, sort_keys=True) + "\n")
+
+    def test_eng07_lineage_is_trusted_seed_data(self):
+        seeds = load_all()
+        inv = next(i for i in seeds["investigations"] if i["id"] == "ENG-07")
+        by_id = {e["id"]: e for e in seeds["logs"]}
+        eng = [by_id[i] for i in inv["expected_evidence_event_ids"] + inv["decoy_event_ids"]]
+        for e in eng:
+            self.assertIsInstance(e["source"], str)
+            self.assertIsInstance(e["depends_on"], list)
+        # the three identity records collapse to the single root family "idp"
+        roots = {(e["depends_on"] or [e["source"]])[0] for e in (by_id["L-015"], by_id["L-016"], by_id["L-017"])}
+        self.assertEqual(roots, {"idp"})
+        self.assertEqual(by_id["L-020"]["witnesses"], ["L-018"])
+        self.assertTrue(any(e["event_type"] == "change_scheduled" for e in eng))
+        # pre-existing P0 records carry no lineage fields
+        self.assertFalse(any("source" in e for e in seeds["logs"] if e["id"] <= "L-014"))

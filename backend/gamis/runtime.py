@@ -6,7 +6,7 @@ import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from gamis.agents.orchestrator import MissionOrchestrator, MissionStore
 from gamis.agents.intelligence import EvidenceIntelligence
@@ -21,15 +21,23 @@ from gamis.authority.service import AuthorityService
 from gamis.authority.verification import AssignmentVerifier
 from gamis.evaluation.loader import load_all
 from gamis.evidence.store import EvidenceStore
-from gamis.gateway import GatewayStore, GrantStatusStore, SecureToolGateway
+from gamis.gateway import DEFAULT_TOOL_TIMEOUT_SECONDS, GatewayStore, GrantStatusStore, SecureToolGateway
 from gamis.llm.provider import LLMConfiguration, LLMError, LLMProvider, create_provider
 from gamis.schemas.assignment import WorkerIdentity
 from gamis.schemas.common import Principal, PrincipalType
 from gamis.schemas.mission import MissionGrant, ScopeEntry
+from gamis.aggregation.gating import ClaimType
+from gamis.aggregation.planner import SourcePlan, catalog_from_seed, distribute_to_roles, plan_sources
+from gamis.evaluation.loader import load_all
+from gamis.schemas.separation import CASE_TOOL_CALL_CAP, source_scope_entries, validate_source_split
 from gamis.schemas.policy import PolicyVersion
 from gamis.schemas.signature import SignedObjectType
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from gamis.schemas.action import ACTION_GRANT_TTL, ActionGrant, ActionVerb
+from gamis.security.deployment_keys import DeploymentKeyStore
 from gamis.security.dev_keys import DevKeyStore
-from gamis.security.keys import KeyManagementError
+from gamis.security.keys import Ed25519Signer, KeyManagementError
 from gamis.security.signing import SignatureVerificationError, verify_object
 from gamis.security.trust_io import save_trust_store
 from gamis.tools.mock_tools import MockCaseAction, MockIntelLookup, MockLogSearch
@@ -41,6 +49,7 @@ DEFAULT_OBJECTIVE = (
 POLICY = PolicyVersion(policy_id="gamis-sample-policy", version="1.0.0")
 ROLE_TO_WORKER = {"evidence-reader": "worker-reader-1", "intel-analyst": "worker-intel-1",
                   "responder": "worker-responder-1"}
+SUPERVISOR = Principal(principal_id="supervisor-local", principal_type=PrincipalType.SUPERVISOR)
 WORKER_NAMES = {"evidence-reader": "Research Worker", "intel-analyst": "Analysis Worker",
                 "responder": "Verification Worker"}
 
@@ -54,6 +63,9 @@ class LocalRuntime:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.clock = lambda: datetime.now(timezone.utc)
         self.configuration = configuration or LLMConfiguration.from_environment()
+        environment = os.getenv("GAMIS_ENV", "development").lower()
+        if environment == "production" and self.configuration.provider != "mock":
+            raise ValueError("the hosted demonstration requires GAMIS_LLM_PROVIDER=mock")
         self.provider = provider or create_provider(self.configuration)
         audit_path = self.state_dir / "audit.db"
         self.ledger = (SQLiteAuditLedger.open(audit_path, clock=self.clock) if audit_path.exists() else
@@ -62,9 +74,16 @@ class LocalRuntime:
                                                                 principal_type=PrincipalType.AUDIT_SERVICE),
                                                 clock=self.clock))
         self.recorder = AuditRecorder(self.ledger)
-        key_dir = Path(os.getenv("GAMIS_DEV_KEY_DIR", str(self.state_dir / "dev-keys")))
-        environment = os.getenv("GAMIS_ENV", "development")
-        self.keys = DevKeyStore(key_dir, environ={"GAMIS_ENV": environment, "GAMIS_DEV_KEY_DIR": str(key_dir)})
+        if environment == "production":
+            key_dir = Path(os.getenv("GAMIS_PRODUCTION_KEY_DIR", str(self.state_dir / "deployment-keys")))
+            self.keys = DeploymentKeyStore(key_dir, environ={
+                "GAMIS_ENV": environment,
+                "GAMIS_PRODUCTION_KEY_PASSWORD": os.getenv("GAMIS_PRODUCTION_KEY_PASSWORD", ""),
+            })
+        else:
+            key_dir = Path(os.getenv("GAMIS_DEV_KEY_DIR", str(self.state_dir / "dev-keys")))
+            self.keys = DevKeyStore(key_dir, environ={"GAMIS_ENV": environment,
+                                                      "GAMIS_DEV_KEY_DIR": str(key_dir)})
         start = self.clock()
         self.issuer_signer = self._signer(
             "mission-issuer", Principal(principal_id="issuer-local", principal_type=PrincipalType.MISSION_ISSUER),
@@ -87,6 +106,10 @@ class LocalRuntime:
             self.worker_signers[role] = self._signer(
                 f"worker-{role}", Principal(principal_id=worker_id, principal_type=PrincipalType.WORKER),
                 SignedObjectType.EVIDENCE_BUNDLE, start)
+        # The supervisor's action credential is authentication-only and lives in this process: it signs requests
+        # to the gateway's execute_action, never a trusted object, so it is not a trust-store key.
+        self.supervisor_signer = Ed25519Signer(Ed25519PrivateKey.generate(), key_name="supervisor-action-auth",
+                                               key_version=1, principal=SUPERVISOR)
         self.audit_signer = self._signer(
             "audit-checkpoint", Principal(principal_id="audit-local", principal_type=PrincipalType.AUDIT_SERVICE),
             SignedObjectType.AUDIT_CHECKPOINT, start)
@@ -95,6 +118,12 @@ class LocalRuntime:
         self.registry = build_sample_registry(POLICY, Principal(principal_id="registry-local",
                                                                principal_type=PrincipalType.REGISTRY_ADMIN),
                                               recorder=self.recorder)
+        self.action_enabled = (os.getenv("GAMIS_ACTION_ENABLED", "true").strip().lower() == "true"
+                               and os.getenv("GAMIS_ENV", "").strip().lower() != "production")
+        if self.action_enabled:
+            self.registry.set_enabled("case_action", "1.0.0", True,
+                                      actor=Principal(principal_id="registry-local",
+                                                      principal_type=PrincipalType.REGISTRY_ADMIN))
         self.registry.seal(registry_signer, start)
         self.memory_status = InMemoryGrantStatusStore()
         self.authority = AuthorityService(
@@ -122,7 +151,9 @@ class LocalRuntime:
             worker_public_keys={ROLE_TO_WORKER[role]: signer.public_key_raw()
                                 for role, signer in self.worker_signers.items()},
             store=self.gateway_store, scope_validator=self._scope_check, recorder=self.recorder,
-            evidence_store=self.evidence)
+            evidence_store=self.evidence,
+            supervisor_public_keys={SUPERVISOR.principal_id: self.supervisor_signer.public_key_raw()},
+            tool_timeout_seconds=float(os.getenv("GAMIS_TOOL_TIMEOUT_SECONDS", str(DEFAULT_TOOL_TIMEOUT_SECONDS))))
         self.mission_store = MissionStore(self.state_dir / "missions.db")
         self.concurrency = concurrency if concurrency is not None else int(os.getenv("GAMIS_WORKER_CONCURRENCY", "3"))
         if self.concurrency < 1 or self.concurrency > 32:
@@ -140,7 +171,10 @@ class LocalRuntime:
             return request.arguments.get("indicator") == scope.get("indicator")
         return False
 
-    def create_grant(self, objective: str, host: str, indicator: str) -> MissionGrant:
+    def create_grant(self, objective: str, host: str, indicator: str,
+                     sources_by_role: Mapping[str, Sequence[str]] | None = None) -> MissionGrant:
+        if sources_by_role:
+            validate_source_split(sources_by_role, ROLE_TO_WORKER)
         now = self.clock()
         mission_id = f"MIS-{uuid.uuid4().hex[:12]}"
         grant_id = f"GRANT-{uuid.uuid4().hex[:12]}"
@@ -149,13 +183,14 @@ class LocalRuntime:
             "authorized_scope": [
                 ScopeEntry(resource_type="dataset", selector="synthetic-seeds").model_dump(mode="json"),
                 ScopeEntry(resource_type="host", selector=host).model_dump(mode="json"),
-                ScopeEntry(resource_type="indicator", selector=indicator).model_dump(mode="json")],
+                ScopeEntry(resource_type="indicator", selector=indicator).model_dump(mode="json"),
+                *(e.model_dump(mode="json") for e in source_scope_entries(sources_by_role or {}))],
             "permitted_roles": tuple(ROLE_TO_WORKER), "permitted_tools": ("log_search", "intel_lookup"),
             "permitted_operations": ({"tool_id": "log_search", "operation_id": "search", "permission_class": "READ"},
                                      {"tool_id": "intel_lookup", "operation_id": "lookup",
                                       "permission_class": "READ"}),
             "permitted_permission_classes": ("READ",), "maximum_worker_count": 3,
-            "global_resource_limits": {"max_tool_calls": 100, "max_wall_clock_seconds": 3600,
+            "global_resource_limits": {"max_tool_calls": CASE_TOOL_CALL_CAP, "max_wall_clock_seconds": 3600,
                                        "max_tokens": 100_000, "max_cost_units": 1000,
                                        "max_evidence_bytes": 1_000_000},
             "approval_requirements": (), "evidence_requirements": [{
@@ -173,11 +208,51 @@ class LocalRuntime:
         return grant
 
     def submit(self, objective: str = DEFAULT_OBJECTIVE, *, host: str = "web-01",
-               indicator: str = "203.0.113.50") -> Any:
+               indicator: str = "203.0.113.50",
+               sources_by_role: Mapping[str, Sequence[str]] | None = None) -> Any:
         self.validate_provider(self.configuration, self.provider)
-        grant = self.create_grant(objective, host, indicator)
+        grant = self.create_grant(objective, host, indicator, sources_by_role)
         return self.execute_grant(grant, objective, host=host, indicator=indicator,
                                   configuration=self.configuration, provider_instance=self.provider)
+
+    def plan_sources(self, claim_type: ClaimType, host: str, *, read_sources: Sequence[str] = (),
+                     min_families: int = 2) -> tuple[SourcePlan, dict[str, tuple[str, ...]]]:
+        """Deterministic, model-free source plan for one case plus its disjoint role split (see aggregation.planner).
+        The catalog comes from trusted seed/adapter metadata only."""
+        catalog = catalog_from_seed(load_all()["logs"], host=host)
+        plan = plan_sources(claim_type, catalog, read_sources=read_sources, min_families=min_families,
+                            remaining_calls=CASE_TOOL_CALL_CAP - len(read_sources))
+        return plan, distribute_to_roles(plan.reads, catalog)
+
+    def submit_planned(self, claim_type: ClaimType, objective: str = DEFAULT_OBJECTIVE, *, host: str,
+                       indicator: str, min_families: int = 2) -> Any:
+        """Plan the smallest source set that can raise k (always including the change schedule), then run it
+        under the normal source-separated grant, so the 3-per-worker / 8-per-case caps still apply."""
+        _, sources_by_role = self.plan_sources(claim_type, host, min_families=min_families)
+        return self.submit(objective, host=host, indicator=indicator, sources_by_role=sources_by_role)
+
+    def issue_action_grant(self, mission_id: str, case_id: str, allowed_actions: Sequence[str], *,
+                           issued_at: datetime | None = None) -> ActionGrant:
+        """Issue an ACTION grant (separate from the read-only MissionGrant) with the fixed 15-minute TTL."""
+        if not self.action_enabled:
+            raise RuntimeError("simulated case actions are disabled (GAMIS_ACTION_ENABLED / production)")
+        issued_at = issued_at or self.clock()
+        grant = ActionGrant(grant_id=f"AGR-{uuid.uuid4().hex[:12]}", mission_id=mission_id, case_id=case_id,
+                            allowed_actions=tuple(ActionVerb(a) for a in allowed_actions), issued_at=issued_at,
+                            expires_at=issued_at + ACTION_GRANT_TTL)
+        return self.gateway_store.issue_action_grant(grant)
+
+    def approve_action_grant(self, grant_id: str, approver_id: str) -> ActionGrant:
+        """Explicit human approval (required for isolate). Agents can never approve their own actions."""
+        if approver_id == SUPERVISOR.principal_id or approver_id in ROLE_TO_WORKER.values():
+            raise ValueError("an agent principal cannot approve a case action")
+        return self.gateway_store.approve_action_grant(grant_id, approver_id, self.clock())
+
+    def action_supervisor(self) -> Supervisor:
+        """A supervisor holding the gateway action channel, for actions taken after an investigation."""
+        return Supervisor(provider=self.provider, model="gamis-deterministic-mock", authority=self.authority,
+                          worker_by_role=ROLE_TO_WORKER, clock=self.clock, provider_name=self.configuration.provider,
+                          action_gateway=self.gateway, action_signer=self.supervisor_signer)
 
     @staticmethod
     def validate_provider(configuration: LLMConfiguration, provider: LLMProvider) -> tuple[str, ...]:
@@ -246,10 +321,11 @@ class LocalRuntime:
                             if task["assignment"] is not None)
         self.authority._restore_assignments(grant, assignments)
         self._verify_checkpoint_progress(mission_id, checkpoint)
+        host, indicator = self.mission_target(grant)
         try:
             report = self._orchestrator(grant, configuration=configuration,
                                         provider_instance=provider_instance).resume(
-                                            mission_id, host="web-01", indicator="203.0.113.50")
+                                            mission_id, host=host, indicator=indicator)
             report = self._add_evidence_intelligence(report)
         except Exception as exc:
             self.grant_status.suspend(grant.grant_id, self.clock(),
@@ -258,6 +334,18 @@ class LocalRuntime:
         if report.status == "complete":
             self.grant_status.complete(grant.grant_id, self.clock())
         return report
+
+    @staticmethod
+    def mission_target(grant: MissionGrant) -> tuple[str, str]:
+        """The host and indicator a mission was authorized for, read from its signed (and verified) grant scope.
+        Fails instead of guessing when the persisted scope does not name exactly one of each."""
+        def one(resource_type: str) -> str:
+            values = [e.selector for e in grant.authorized_scope if e.resource_type == resource_type]
+            if len(values) != 1:
+                raise RuntimeError(f"mission cannot resume: its grant scope names {len(values)} {resource_type} "
+                                   "entries; exactly one is required")
+            return values[0]
+        return one("host"), one("indicator")
 
     def cancel(self, mission_id: str, reason: str = "Operator requested cancellation.") -> None:
         self.mission_store.mission(mission_id)
@@ -292,7 +380,8 @@ class LocalRuntime:
         supervisor = Supervisor(provider=provider_instance, model=supervisor_model,
                                 authority=self.authority, worker_by_role=ROLE_TO_WORKER, clock=self.clock,
                                 provider_name=configuration.provider, worker_model=worker_model,
-                                worker_models=worker_models)
+                                worker_models=worker_models, action_gateway=self.gateway,
+                                action_signer=self.supervisor_signer)
         workers = {
             role: WorkerAgent(worker_id=worker_id, role=role, signer=self.worker_signers[role],
                               gateway=self.gateway, provider=provider_instance, model=worker_models[role],
