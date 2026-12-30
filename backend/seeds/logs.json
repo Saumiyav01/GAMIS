@@ -234,5 +234,88 @@
     "src_ip": "203.0.113.61",
     "timestamp": "2026-01-12T09:11:10Z",
     "user": "erin"
+  },
+  {
+    "depends_on": [],
+    "event_type": "login_anomaly",
+    "host": "ws-08",
+    "id": "L-022",
+    "message": "Impossible-travel login for frank",
+    "severity": "high",
+    "source": "idp",
+    "src_ip": "203.0.113.62",
+    "timestamp": "2026-01-13T14:05:00Z",
+    "user": "frank"
+  },
+  {
+    "depends_on": [
+      "idp"
+    ],
+    "event_type": "login_anomaly",
+    "host": "ws-08",
+    "id": "L-023",
+    "message": "Impossible-travel login for frank (SIEM forwarded copy)",
+    "severity": "high",
+    "source": "fwd",
+    "src_ip": "203.0.113.62",
+    "timestamp": "2026-01-13T14:05:02Z",
+    "user": "frank"
+  },
+  {
+    "depends_on": [
+      "idp",
+      "fwd"
+    ],
+    "event_type": "login_anomaly",
+    "host": "ws-08",
+    "id": "L-024",
+    "message": "Impossible-travel login for frank (dashboard tile)",
+    "severity": "high",
+    "source": "dash",
+    "src_ip": "203.0.113.62",
+    "timestamp": "2026-01-13T14:05:05Z",
+    "user": "frank"
+  },
+  {
+    "depends_on": [],
+    "event_type": "login_success",
+    "host": "ws-08",
+    "id": "L-025",
+    "message": "Interactive logon for frank on ws-08",
+    "requires_witness": true,
+    "severity": "medium",
+    "source": "edr",
+    "src_ip": "203.0.113.62",
+    "timestamp": "2026-01-13T14:05:30Z",
+    "user": "frank"
+  },
+  {
+    "depends_on": [],
+    "event_type": "change_scheduled",
+    "host": "ws-08",
+    "id": "L-026",
+    "message": "CHG-4480 patch window 02:00-03:00 covering ws-08",
+    "severity": "low",
+    "source": "chg",
+    "src_ip": "198.51.100.42",
+    "timestamp": "2026-01-13T01:00:00Z",
+    "user": "svc-patch",
+    "window_end": "2026-01-13T03:00:00Z",
+    "window_start": "2026-01-13T02:00:00Z"
+  },
+  {
+    "depends_on": [],
+    "event_type": "collection_receipt",
+    "host": "ws-08",
+    "id": "L-027",
+    "message": "Independent checkpoint covering EDR record L-025",
+    "severity": "low",
+    "source": "ckpt",
+    "src_ip": "198.51.100.43",
+    "timestamp": "2026-01-13T14:06:00Z",
+    "user": "collector",
+    "witnesses": [
+      "L-025"
+    ]
   }
 ]
