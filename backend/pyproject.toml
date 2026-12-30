@@ -24,6 +24,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["gamis*", "app*"]
 
+[tool.setuptools.data-files]
+"share/gamis/seeds" = ["seeds/*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

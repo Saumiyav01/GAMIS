@@ -41,7 +41,7 @@ from gamis.security.keys import Ed25519Signer, KeyManagementError
 from gamis.security.signing import SignatureVerificationError, verify_object
 from gamis.security.trust_io import save_trust_store
 from gamis.tools.mock_tools import MockCaseAction, MockIntelLookup, MockLogSearch
-from gamis.tools.sample_registry import build_sample_registry
+from gamis.tools.sample_registry import SAMPLE_RESULT_VALIDATORS, build_sample_registry
 
 DEFAULT_OBJECTIVE = (
     "Investigate suspicious network events and determine whether the available evidence supports a security incident."
@@ -118,8 +118,8 @@ class LocalRuntime:
         self.registry = build_sample_registry(POLICY, Principal(principal_id="registry-local",
                                                                principal_type=PrincipalType.REGISTRY_ADMIN),
                                               recorder=self.recorder)
-        self.action_enabled = (os.getenv("GAMIS_ACTION_ENABLED", "true").strip().lower() == "true"
-                               and os.getenv("GAMIS_ENV", "").strip().lower() != "production")
+        self.action_enabled = (os.getenv("GAMIS_ACTION_ENABLED", "false").strip().lower() == "true"
+                               and environment != "production")
         if self.action_enabled:
             self.registry.set_enabled("case_action", "1.0.0", True,
                                       actor=Principal(principal_id="registry-local",
@@ -152,6 +152,7 @@ class LocalRuntime:
                                 for role, signer in self.worker_signers.items()},
             store=self.gateway_store, scope_validator=self._scope_check, recorder=self.recorder,
             evidence_store=self.evidence,
+            result_validators=SAMPLE_RESULT_VALIDATORS,
             supervisor_public_keys={SUPERVISOR.principal_id: self.supervisor_signer.public_key_raw()},
             tool_timeout_seconds=float(os.getenv("GAMIS_TOOL_TIMEOUT_SECONDS", str(DEFAULT_TOOL_TIMEOUT_SECONDS))))
         self.mission_store = MissionStore(self.state_dir / "missions.db")
@@ -242,11 +243,14 @@ class LocalRuntime:
                             expires_at=issued_at + ACTION_GRANT_TTL)
         return self.gateway_store.issue_action_grant(grant)
 
-    def approve_action_grant(self, grant_id: str, approver_id: str) -> ActionGrant:
-        """Explicit human approval (required for isolate). Agents can never approve their own actions."""
+    def approve_action_grant(self, grant_id: str, approver_id: str, *, operation_id: str,
+                             expected_version: int, justification_ref: str) -> ActionGrant:
+        """Trusted local operator entry point. Bind approval to one proposed isolate operation."""
         if approver_id == SUPERVISOR.principal_id or approver_id in ROLE_TO_WORKER.values():
             raise ValueError("an agent principal cannot approve a case action")
-        return self.gateway_store.approve_action_grant(grant_id, approver_id, self.clock())
+        return self.gateway_store.approve_action_grant(
+            grant_id, approver_id, self.clock(), operation_id=operation_id,
+            expected_version=expected_version, justification_ref=justification_ref)
 
     def action_supervisor(self) -> Supervisor:
         """A supervisor holding the gateway action channel, for actions taken after an investigation."""
@@ -510,7 +514,7 @@ class LocalRuntime:
 
 
 def default_state_dir() -> Path:
-    return Path(os.getenv("GAMIS_HOME", str(Path.home() / ".gamis")))
+    return Path(os.getenv("GAMIS_STATE_DIR") or os.getenv("GAMIS_HOME") or Path.home() / ".gamis")
 
 
 def with_provider(configuration: LLMConfiguration, provider: str | None) -> LLMConfiguration:

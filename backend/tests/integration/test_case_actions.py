@@ -1,13 +1,14 @@
 """Step 5: supervisor-only case_action with ACTION grants, 15-minute expiry, human approval for isolate,
 operation_id idempotency and expected_version fencing, all through the real gateway."""
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
 import pytest
 
 from gamis.agents.models import MissionTask
 from gamis.aggregation.gating import ClaimType
-from gamis.gateway import ActionDenied, AuthorizationDenied, DuplicateAction, worker_signature
+from gamis.gateway import ActionDenied, AuthorizationDenied, BudgetExceeded, DuplicateAction, GatewayStore, worker_signature
 from gamis.llm.provider import LLMConfiguration, MockProvider
 from gamis.runtime import ROLE_TO_WORKER, LocalRuntime
 from gamis.schemas.action import ACTION_GRANT_TTL, ActionGrant
@@ -152,15 +153,87 @@ def test_isolate_without_human_approval_is_blocked_and_sink_unchanged(runtime):
 # 6. isolate with approval
 def test_isolate_with_human_approval_succeeds_once(runtime):
     grant = runtime.issue_action_grant(MISSION, CASE, ALL)
+    approval = {"operation_id": "op-iso", "expected_version": 1, "justification_ref": "BND-ENG07-gating"}
     with pytest.raises(ValueError, match="agent principal"):
-        runtime.approve_action_grant(grant.grant_id, "supervisor-local")
-    runtime.approve_action_grant(grant.grant_id, "human-analyst-1")
+        runtime.approve_action_grant(grant.grant_id, "supervisor-local", **approval)
+    runtime.approve_action_grant(grant.grant_id, "human-analyst-1", **approval)
+    with pytest.raises(ActionDenied, match="ACTION_NOT_APPROVED"):
+        act(runtime, "isolate", grant=grant, op="op-altered")
+    with pytest.raises(ActionDenied, match="ACTION_NOT_APPROVED"):
+        act(runtime, "isolate", grant=grant, op="op-iso", version=2)
+    assert not effects(runtime)
     result = act(runtime, "isolate", grant=grant, op="op-iso")
     assert result.result["outcome"] == "APPLIED" and result.result["approved_by"] == "human-analyst-1"
     assert case(runtime)["state"]["isolated"] is True and case(runtime)["version"] == 2
     assert [e["operation_id"] for e in effects(runtime)] == ["op-iso"]
     assert result.receipt.receipt_id in {r.receipt_id for r in runtime.gateway_store.list_receipts()}
     assert audited(runtime, "HUMAN_APPROVAL_VERIFIED", allowed=True)
+
+
+def test_concurrent_duplicates_commit_one_case_effect(runtime):
+    grant = runtime.issue_action_grant(MISSION, CASE, ALL)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: act(runtime, "review", grant=grant, op="op-concurrent"), range(12)))
+    assert sum(not result.replayed for result in results) == 1
+    assert len({result.receipt.receipt_id for result in results}) == 1
+    assert case(runtime)["version"] == 2 and len(effects(runtime)) == 1
+
+
+def test_read_reservation_counts_committed_actions(runtime):
+    grant = runtime.create_grant("x", HOST, INDICATOR, ENG07_SOURCES_BY_ROLE)
+    action_grant = runtime.issue_action_grant(grant.mission_id, CASE, ALL)
+    for index in range(CASE_TOOL_CALL_CAP):
+        act(runtime, "review", grant=action_grant, version=index + 1, op=f"op-{index}", mission=grant.mission_id)
+    orchestrator = runtime._orchestrator(grant)
+    role = "evidence-reader"
+    task = MissionTask(task_id="read-after-actions", worker_role=role, objective="Read.", success_criteria=("done",))
+    assignment = orchestrator.supervisor.issue_assignment(task, grant)
+    with pytest.raises(BudgetExceeded, match="mission tool-call budget exhausted"):
+        orchestrator.workers[role]._call_tool(assignment, grant, "log_search", "search",
+                                             {"host": HOST, "source": "idp"})
+    assert len(effects(runtime)) == CASE_TOOL_CALL_CAP
+    assert runtime.log_adapter.call_log == []
+
+
+def test_concurrent_reservations_on_separate_connections_respect_case_limit(runtime):
+    grant = runtime.create_grant("x", HOST, INDICATOR, ENG07_SOURCES_BY_ROLE)
+    action_grant = runtime.issue_action_grant(grant.mission_id, CASE, ALL)
+    for index in range(CASE_TOOL_CALL_CAP - 1):
+        act(runtime, "review", grant=action_grant, version=index + 1, op=f"op-{index}", mission=grant.mission_id)
+    role = "evidence-reader"
+    task = MissionTask(task_id="read-race", worker_role=role, objective="Read.", success_criteria=("done",))
+    assignment = runtime._orchestrator(grant).supervisor.issue_assignment(task, grant)
+    other_store = GatewayStore(runtime.state_dir / "gateway.db")
+    definition = runtime.registry.get("log_search")
+
+    def reserve(item):
+        index, store = item
+        request = ToolRequest(request_id=f"REQ-cap-{index}", mission_id=grant.mission_id,
+                              assignment_id=assignment.assignment_id, worker_id=assignment.worker_id,
+                              tool_id="log_search", operation_id="search", arguments={"host": HOST, "source": "idp"},
+                              requested_at=runtime.clock(), correlation_id="cap-test", sequence_number=index)
+        try:
+            store.reserve(request, assignment, grant, action=False, definition=definition, now=runtime.clock())
+        except BudgetExceeded:
+            return False
+        return True
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert sum(pool.map(reserve, enumerate((runtime.gateway_store, other_store)))) == 1
+        assert other_store.call_usage(grant.mission_id)["case"] + len(effects(runtime)) == CASE_TOOL_CALL_CAP
+    finally:
+        other_store.close()
+
+
+def test_unavailable_action_store_blocks_the_effect(runtime):
+    grant = runtime.issue_action_grant(MISSION, CASE, ALL)
+    runtime.gateway_store.close()
+    with pytest.raises(sqlite3.ProgrammingError):
+        act(runtime, "review", grant=grant)
+    with sqlite3.connect(runtime.state_dir / "gateway.db") as conn:
+        assert conn.execute("SELECT COUNT(*) FROM case_effects").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM action_receipts").fetchone()[0] == 0
 
 
 # 7. idempotency
@@ -229,9 +302,13 @@ def test_action_records_are_append_only(runtime):
             conn.execute(f"DELETE FROM {table}")
 
 
-def test_actions_can_be_disabled(tmp_path, monkeypatch):
+@pytest.mark.parametrize("setting", [None, "false"])
+def test_actions_can_be_disabled(tmp_path, monkeypatch, setting):
     monkeypatch.setenv("GAMIS_ENV", "test")
-    monkeypatch.setenv("GAMIS_ACTION_ENABLED", "false")
+    if setting is None:
+        monkeypatch.delenv("GAMIS_ACTION_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("GAMIS_ACTION_ENABLED", setting)
     with LocalRuntime(tmp_path / "off", configuration=LLMConfiguration(provider="mock"),
                       provider=MockProvider()) as rt:
         assert rt.registry.get("case_action").enabled_status is False

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncGenerator
@@ -11,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-from gamis.runtime import LocalRuntime
+from gamis.runtime import LocalRuntime, default_state_dir
 
 from .api import APIContext, router
 from .schemas import APIModel
@@ -36,9 +35,7 @@ def create_app(*, runtime: LocalRuntime | None = None, state_dir: Path | None = 
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         active_runtime = supplied_runtime
         if active_runtime is None:
-            default_state = os.getenv("GAMIS_HOME", str(Path.home() / ".gamis"))
-            path = state_dir or Path(os.getenv("GAMIS_STATE_DIR", default_state))
-            active_runtime = LocalRuntime(path)
+            active_runtime = LocalRuntime(state_dir or default_state_dir())
         ctx = APIContext(active_runtime)
         app.state.gamis = ctx
         try:
@@ -85,7 +82,9 @@ def create_app(*, runtime: LocalRuntime | None = None, state_dir: Path | None = 
 
     @app.exception_handler(Exception)
     async def internal_error_handler(request: Request, exc: Exception) -> JSONResponse:
-        LOGGER.error("Unhandled GAMIS API error for %s: %s", request.url.path, exc, exc_info=True)
+        route = request.scope.get("route")
+        LOGGER.error("Unhandled GAMIS API error on %s (%s)", getattr(route, "path", "<unmatched>"),
+                     type(exc).__name__)
         return JSONResponse(
             status_code=500,
             content={"error": {"code": "INTERNAL_ERROR", "message": "The request could not be completed."}},

@@ -31,7 +31,7 @@ export function LiveRun({ baselines }: { baselines: Baselines | null }) {
   const [objective, setObjective] = useState(EXAMPLES[0].objective);
   const [caseId, setCaseId] = useState<CaseId>("ENG-08");
   const [provider, setProvider] = useState<Provider>("mock");
-  const [policy, setPolicy] = useState<ActionPolicy>("auto_restrict");
+  const [policy, setPolicy] = useState<ActionPolicy>("read_only");
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string | null>(null);
   const [missionId, setMissionId] = useState<string | null>(null);

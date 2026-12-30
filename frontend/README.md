@@ -17,8 +17,10 @@ A React + TypeScript + Vite single-page app with two modes:
 .\scripts\start-api.ps1
 
 # Terminal 2: the web app on http://127.0.0.1:5173 (Vite proxies /api and /health to the API)
-cd frontend; npm install; npm run dev
+cd frontend; npm ci; npm run dev
 ```
+
+Vite requires Node 20.19+ on Node 20 or Node 22.12+ on newer releases. The mock run defaults to READ. Set `GAMIS_ACTION_ENABLED=true` on the local development API to opt into synthetic case effects.
 
 The provider is chosen per run in the Live Run panel (`mock` needs no Ollama). Live Run offers three cases: **ENG-08** (clean: the gate clears and, with "restrict auto-allowed", the supervisor
 applies review and a 15-minute restrict while isolate waits for human approval), **ENG-07** (disputed: a scheduled

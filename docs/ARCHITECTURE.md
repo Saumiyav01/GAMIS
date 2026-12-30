@@ -1,7 +1,6 @@
 # GAMIS Architecture
 
-Implemented local architecture through P5. Later aggregation, API, and evaluation phases are not included;
-see IMPLEMENTATION_STATUS.md.
+See the [Phase 1 integration architecture and runbook](phase1/ARCHITECTURE.md) for the current React, API, and local mock workflow. The historical P0–P7 boundaries are summarized below.
 
 ## Trust boundaries
 ```
@@ -34,6 +33,6 @@ Gateway receipts -> Evidence Store -> Supervisor report
 - Each completed worker task writes a signed P2 EvidenceBundle linking structured claims to the evidence items
   and gateway receipts used to produce them.
 - Development signing keys are stored outside the source tree; no hardware-backed key manager is included.
-- Only synthetic tools and datasets are wired. The ACTION adapter remains disabled.
-- A production human-approval channel is not included; ACTION is not enabled by the local demo.
-- Frontend is a build-ready shell only; aggregation (P6+), API, and further phases remain unimplemented.
+- The baseline uses synthetic datasets and defaults to READ. The six-scenario demo explicitly enables supervisor-only SQLite case effects.
+- React, FastAPI and the gateway share an integration baseline with durable SSE and evidence read-back.
+- The trusted local approval method binds exact action arguments. Authenticated operator approval and OS isolation are later-phase work.

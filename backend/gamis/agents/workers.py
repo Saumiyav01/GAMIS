@@ -48,6 +48,7 @@ class WorkerAgent:
             raise ValueError("worker received an assignment for another identity or role")
         if assignment.mission_id != grant.mission_id or assignment.grant_id != grant.grant_id:
             raise ValueError("assignment and grant are not bound to the same mission")
+        self._gateway.assert_assignment_active(assignment, grant)
         results: list[dict[str, Any]] = []
         receipts = []
         receipt_ids: list[str] = []

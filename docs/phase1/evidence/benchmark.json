@@ -1,0 +1,76 @@
+{
+  "platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+  "cpu_count": 16,
+  "python": "3.14.4",
+  "sqlite": "3.46.1",
+  "dependencies": {
+    "pydantic": "2.14.4",
+    "cryptography": "51.0.1"
+  },
+  "worker_concurrency": 1,
+  "peak_python_allocations_bytes_small_run": 609766,
+  "results": {
+    "assignment_sign": {
+      "samples": 100,
+      "operations_per_second": 2435.43,
+      "p50_ms": 0.397,
+      "p95_ms": 0.4801,
+      "p99_ms": 0.5138
+    },
+    "signature_verify": {
+      "samples": 100,
+      "operations_per_second": 2024.96,
+      "p50_ms": 0.489,
+      "p95_ms": 0.5462,
+      "p99_ms": 0.5874
+    },
+    "policy_check": {
+      "samples": 100,
+      "operations_per_second": 957.84,
+      "p50_ms": 1.0301,
+      "p95_ms": 1.1441,
+      "p99_ms": 1.1607
+    },
+    "budget_reserve": {
+      "samples": 100,
+      "operations_per_second": 5316.09,
+      "p50_ms": 0.1812,
+      "p95_ms": 0.2278,
+      "p99_ms": 0.2406
+    },
+    "governed_read_includes_adapter_and_persistence": {
+      "samples": 100,
+      "operations_per_second": 121.19,
+      "p50_ms": 7.9457,
+      "p95_ms": 9.0188,
+      "p99_ms": 12.6943
+    },
+    "raw_synthetic_read": {
+      "samples": 100,
+      "operations_per_second": 42532.07,
+      "p50_ms": 0.0217,
+      "p95_ms": 0.0327,
+      "p99_ms": 0.0462
+    },
+    "audit_append": {
+      "samples": 100,
+      "operations_per_second": 1966.98,
+      "p50_ms": 0.5032,
+      "p95_ms": 0.5699,
+      "p99_ms": 0.5975
+    },
+    "audit_verify_fixed_chain": {
+      "samples": 100,
+      "operations_per_second": 3.99,
+      "p50_ms": 247.9207,
+      "p95_ms": 261.5474,
+      "p99_ms": 279.4285,
+      "events": 1150
+    },
+    "end_to_end_mock_mission": {
+      "samples": 30,
+      "operations_per_second": 2.61,
+      "p50_ms": 382.1527
+    }
+  }
+}

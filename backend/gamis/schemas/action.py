@@ -2,7 +2,7 @@
 
 An ACTION grant is separate from the read-only MissionGrant. It is issued by the trusted runtime into the
 gateway's own store and is never carried in a request: the caller only names it by ``grant_id``, so it cannot be
-forged or widened by model output. ``isolate`` additionally needs ``approved_by``, recorded by a human approver.
+forged or widened by model output. ``isolate`` additionally needs approval bound to its exact arguments.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import Annotated
 
 from pydantic import Field, model_validator
 
-from gamis.schemas.common import Identifier, StrictModel, UtcDatetime, require_unique
+from gamis.schemas.common import Identifier, Sha256Hex, StrictModel, UtcDatetime, require_unique
 
 
 class ActionVerb(StrEnum):
@@ -35,6 +35,7 @@ class ActionGrant(StrictModel):
     expires_at: UtcDatetime
     approved_by: Identifier | None = None
     approved_at: UtcDatetime | None = None
+    approved_arguments_digest: Sha256Hex | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "ActionGrant":
@@ -43,4 +44,6 @@ class ActionGrant(StrictModel):
             raise ValueError(f"an ACTION grant must expire within {ACTION_GRANT_TTL} of issue")
         if (self.approved_by is None) != (self.approved_at is None):
             raise ValueError("approved_by and approved_at must be set together")
+        if self.approved_arguments_digest is not None and self.approved_by is None:
+            raise ValueError("an approval digest requires an approver")
         return self

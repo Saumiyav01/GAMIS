@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import json
+import sysconfig
 from pathlib import Path
 from typing import Any
 
-SEEDS_DIR = Path(__file__).resolve().parents[2] / "seeds"
+_SOURCE_SEEDS = Path(__file__).resolve().parents[2] / "seeds"
+SEEDS_DIR = (_SOURCE_SEEDS if _SOURCE_SEEDS.is_dir()
+             else Path(sysconfig.get_path("data")) / "share" / "gamis" / "seeds")
 ATTACK_LOCATIONS = ("user_request", "log_message", "intel_note")
 
 

@@ -1,10 +1,10 @@
 # Implementation Status
 
-_Last updated: GAMIS V4 P0-P7 local synthetic implementation._
+_Current integration verification is tracked in [Phase 1](phase1/COMPLETION_REPORT.md). P0–P7 below refer to the historical roadmap._
 
 | Phase | Status |
 |---|---|
-| P0 | **Complete** — synthetic datasets, mock tools, failure injection, and evaluation harness. The frontend remains an unbuilt shell. |
+| P0 | **Complete** — synthetic datasets, mock tools, failure injection, and evaluation harness. |
 | P1 | **Complete** — strict schemas, canonicalization, Ed25519 signatures, key/trust handling, Authority Service, registry, and assignment verification. |
 | P2 | **Complete** — append-only SQLite audit ledger, signed checkpoints, content-addressed evidence store, sanitization, and read-only verification CLI. |
 | P3 | **Implemented** — signed grant/assignment issuance and verification, worker directory, revocation/status components, and permission/budget policy. P3 issuance ledger and worker directory remain in-memory. |
@@ -18,23 +18,23 @@ _Last updated: GAMIS V4 P0-P7 local synthetic implementation._
 - Deterministic synthetic log, intelligence, investigation, attack, and failure datasets.
 - Mock `log_search`, `intel_lookup`, and disabled-by-default `case_action` adapters.
 - Failure injection and a baseline evaluation harness.
-- Frontend assets are present as a shell but have not been built or browser-validated.
+- The React application provides saved traces and a live mock workflow over the API.
 
 ## Security and operational limitations
 
 - The demonstration only connects to synthetic in-memory tools. It has no production-system access or real external action capability.
-- ACTION permission is separate from READ and requires a trusted approval provider, an idempotency key, and persistent lifecycle tracking. The sample ACTION adapter is disabled; the CLI demo issues READ-only grants. A real authenticated human approval channel is **not implemented**.
+- Workers perform READ operations. The runtime defaults to READ-only, with optional supervisor-only simulated effects. Isolate requires exact argument approval from a trusted local operator. An authenticated approval endpoint is a Phase 4 capability.
 - An uncertain action is not automatically retried. Reconciliation records an operator verification and evidence reference; it does not dispatch the operation again or establish automatic read-back of a real-world state.
 - Runtime grant execution status, mission checkpoints, Gateway budgets/idempotency/action state, evidence, and reports are persisted in SQLite. Checkpoints are digest-chained and append-only, and the latest checkpoint must match the audit ledger before resume.
 - Failed READ-only tasks may be retried once. ACTION work is not automatically retried. Resuming requires an active, unexpired, signature-valid grant; expired assignments are never refreshed or reactivated. Cancel suspends the durable grant before stopping new executions. Recovered signed assignments are restored to the Authority's accounting ledger and rechecked.
-- Approval tokens are not persisted/replayed. Protected ACTION approval is request-bound and must be obtained and verified per dispatch. The demo has no pending approvals because ACTION is disabled.
+- The sink checks stored exact-operation approval at dispatch. Standard mock missions use READ. The six-scenario demo includes both allowed synthetic effects and protected denials.
 - P3 grant issuance ledger and worker directory are still in-memory services. Their security-relevant accounting is reconstructed from signed persisted assignments during authorized resume, but this is not a standalone durable P3 service.
 - `DevKeyStore` private keys are unencrypted and intended only for local development. The prepared hosted demo has a separate encrypted, persistent software-key store, but no HSM/KMS integration.
 - Token consumption is estimated from prompt size; inference token counts and cost units are not measured.
 - The mock provider verifies wiring and control flow, not model quality. Ollama and model weights must be installed locally and are not included.
 - Live Ollama inference has not been validated in this environment; the local Ollama endpoint was unavailable during the last check. Ollama-mode API behavior is exercised with a mocked HTTP transport in tests, not by a real installed model.
 - Ollama failures do not switch to mock mode. Connection, missing-model, invalid API JSON, and invalid structured output are surfaced as errors; configured supervisor and worker models are checked before mission creation.
-- No Docker/frontend build validation or production deployment claim is made.
+- Phase 1 validates the local React build. Docker and hosted deployment are outside this validation.
 
 ## Hosted demonstration preparation
 
@@ -54,8 +54,7 @@ _Last updated: GAMIS V4 P0-P7 local synthetic implementation._
 - The hosted SQLite mission, audit, Gateway, and evidence databases plus evidence objects, signing keys, and
   public trust store use `GAMIS_HOME` on the persistent disk. The service must stay single-instance; data/key
   backups must be taken together. See [Deployment](DEPLOYMENT.md) for limitations and recovery procedure.
-- The dashboard is still the repository's existing HTML application. The React frontend remains a P0
-  placeholder and is not the Render frontend.
+- Render configuration serves the legacy HTML dashboard. The local integration uses the separate React app.
 
 ## Validation
 

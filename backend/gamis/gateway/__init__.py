@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -84,9 +85,15 @@ class _ToolTimeout(Exception):
     pass
 
 
-def _call_with_timeout(adapter: Adapter, arguments: dict[str, Any], timeout: float) -> Any:
-    """Run one adapter call with a wall-clock bound. A daemon thread keeps this portable (no SIGALRM on Windows)
-    and means a call that never returns cannot keep the process alive; its late result is discarded."""
+class _ToolCapacityExceeded(Exception):
+    pass
+
+
+def _call_with_timeout(adapter: Adapter, arguments: dict[str, Any], timeout: float,
+                       slots: threading.BoundedSemaphore) -> Any:
+    """Bound caller wait and retain a slot until the adapter actually exits."""
+    if not slots.acquire(blocking=False):
+        raise _ToolCapacityExceeded
     box: dict[str, Any] = {}
     done = threading.Event()
 
@@ -96,9 +103,14 @@ def _call_with_timeout(adapter: Adapter, arguments: dict[str, Any], timeout: flo
         except BaseException as exc:  # handed back to the caller below
             box["error"] = exc
         finally:
+            slots.release()
             done.set()
 
-    threading.Thread(target=run, name="gamis-tool-call", daemon=True).start()
+    try:
+        threading.Thread(target=run, name="gamis-tool-call", daemon=True).start()
+    except RuntimeError:
+        slots.release()
+        raise
     if not done.wait(timeout):
         raise _ToolTimeout(f"tool call exceeded {timeout:g}s")
     if "error" in box:
@@ -308,6 +320,8 @@ class GatewayStore:
             mission_calls = self._conn.execute(
                 "SELECT COALESCE(SUM(calls),0) FROM gateway_usage WHERE mission_id=?",
                 (request.mission_id,)).fetchone()[0]
+            committed_actions = self._conn.execute(
+                "SELECT COUNT(*) FROM action_receipts WHERE mission_id=?", (request.mission_id,)).fetchone()[0]
             assignment_calls = self._conn.execute(
                 "SELECT COALESCE(SUM(calls),0) FROM gateway_usage WHERE mission_id=? AND assignment_id=?",
                 (request.mission_id, assignment.assignment_id)).fetchone()[0]
@@ -321,7 +335,7 @@ class GatewayStore:
                 "SELECT calls FROM gateway_usage WHERE mission_id=? AND assignment_id=? AND tool_id=?",
                 (request.mission_id, assignment.assignment_id, request.tool_id)).fetchone()
             limit = next(x.max_calls for x in assignment.tool_call_limits if x.tool_id == request.tool_id)
-            if mission_calls >= grant.global_resource_limits.max_tool_calls:
+            if mission_calls + committed_actions >= min(CASE_TOOL_CALL_CAP, grant.global_resource_limits.max_tool_calls):
                 raise BudgetExceeded("mission tool-call budget exhausted")
             if assignment_calls >= assignment.resource_limits.max_tool_calls:
                 raise BudgetExceeded("worker assignment tool-call budget exhausted")
@@ -519,20 +533,25 @@ class GatewayStore:
                                 grant.issued_at.isoformat()))
         return grant
 
-    def approve_action_grant(self, grant_id: str, approver_id: str, now: datetime) -> ActionGrant:
-        """Record explicit human approval, which ``isolate`` requires. Only the trusted approval channel calls this."""
+    def approve_action_grant(self, grant_id: str, approver_id: str, now: datetime, *,
+                             operation_id: str, expected_version: int, justification_ref: str) -> ActionGrant:
+        """Record the isolated case operation reviewed by the trusted local operator."""
         with self._lock, immediate_transaction(self._conn):
             grant = self._action_grant(grant_id)
             if grant is None:
                 raise GatewayError(f"unknown ACTION grant {grant_id}")
             if ActionVerb.ISOLATE not in grant.allowed_actions:
                 raise GatewayError("approval only applies to grants that allow isolate")
-            if grant.approved_by is not None:
+            if grant.approved_arguments_digest is not None:
                 raise GatewayError("ACTION grant is already approved")
-            if now > grant.expires_at:
-                raise GatewayError("cannot approve an expired ACTION grant")
+            if not grant.issued_at <= now < grant.expires_at:
+                raise GatewayError("cannot approve an inactive ACTION grant")
+            arguments = {"case_id": grant.case_id, "action": ActionVerb.ISOLATE.value,
+                         "operation_id": operation_id, "expected_version": expected_version,
+                         "justification_ref": justification_ref}
             approved = ActionGrant.model_validate({**grant.model_dump(), "approved_by": approver_id,
-                                                   "approved_at": now})
+                                                   "approved_at": now,
+                                                   "approved_arguments_digest": canonical_digest(arguments)})
             self._conn.execute("UPDATE action_grants SET grant_json=? WHERE grant_id=?",
                                (approved.model_dump_json(), grant_id))
         return approved
@@ -582,7 +601,7 @@ class GatewayStore:
                 raise GatewayError(f"unknown case {case_id}")
             return self._conn.execute("SELECT version FROM cases WHERE case_id=?", (case_id,)).fetchone()[0]
 
-    def commit_case_action(self, request: ToolRequest, *, requester_type: PrincipalType, now: datetime,
+    def commit_case_action(self, request: ToolRequest, *, requester_type: PrincipalType, clock: Clock,
                            make_receipt: Callable[[ExecutionStatus, dict[str, Any] | None, str | None], ToolReceipt]
                            ) -> _ActionOutcome:
         """One transaction: revalidate grant, expiry, verb, approval and role; replay a known operation_id;
@@ -591,15 +610,20 @@ class GatewayStore:
         case_id, action, expected = args["case_id"], args["action"], args["expected_version"]
         operation_id = args["operation_id"]
         with self._lock, immediate_transaction(self._conn):
+            now = clock()
             grant = self._action_grant(request.assignment_id)
             if grant is None or grant.case_id != case_id or grant.mission_id != request.mission_id:
                 raise ActionDenied("ACTION_GRANT_MISSING", "no ACTION grant covers this mission and case")
-            if now > grant.expires_at:
+            if now >= grant.expires_at:
                 raise ActionDenied("ACTION_GRANT_EXPIRED", f"ACTION grant expired at {grant.expires_at.isoformat()}")
+            if now < grant.issued_at:
+                raise ActionDenied("ACTION_GRANT_NOT_YET_VALID", "ACTION grant is not yet active")
             if action not in grant.allowed_actions:
                 raise ActionDenied("ACTION_NOT_ALLOWED", f"{action!r} is not in the grant's allowed_actions")
-            if action == ActionVerb.ISOLATE and grant.approved_by is None:
-                raise ActionDenied("ACTION_NOT_APPROVED", "isolate requires explicit human approval")
+            if (action == ActionVerb.ISOLATE
+                    and (grant.approved_arguments_digest != request.arguments_digest()
+                         or not grant.issued_at <= grant.approved_at <= now)):
+                raise ActionDenied("ACTION_NOT_APPROVED", "isolate requires approval of the exact operation")
             if requester_type is not PrincipalType.SUPERVISOR:
                 raise ActionDenied("ACTION_ROLE_DENIED", "only the supervisor may request case_action")
 
@@ -671,16 +695,19 @@ class SecureToolGateway:
                  approval_provider: ApprovalProvider | None = None,
                  recorder: AuditRecorder | None = None, evidence_store: Any = None,
                  supervisor_public_keys: Mapping[str, bytes] | None = None,
+                 result_validators: Mapping[tuple[str, str], Callable[[Any], None]] | None = None,
                  tool_timeout_seconds: float = DEFAULT_TOOL_TIMEOUT_SECONDS):
         if not 0 < tool_timeout_seconds <= 300:
             raise ValueError("tool_timeout_seconds must be in (0, 300]")
         self._tool_timeout = float(tool_timeout_seconds)
+        self._adapter_slots = threading.BoundedSemaphore(64)
         if signer.principal.principal_type.value != "TOOL_GATEWAY":
             raise ValueError("gateway receipts require a TOOL_GATEWAY signer")
         self._verifier, self._trust_store, self._registry = verifier, trust_store, registry
         self._grant_status, self._signer, self._clock = grant_status, signer, clock
         self._workers = workers
         self._adapters = dict(adapters)
+        self._result_validators = dict(result_validators or {})
         self._worker_keys = {k: bytes(v) for k, v in worker_public_keys.items()}
         self._supervisor_keys = {k: bytes(v) for k, v in (supervisor_public_keys or {}).items()}
         if set(self._worker_keys) & set(self._supervisor_keys):
@@ -728,6 +755,17 @@ class SecureToolGateway:
         if operation.permission_class is PermissionClass.ACTION:
             self._deny(request, "ACTION_ROLE_DENIED")
             raise ActionDenied("ACTION_ROLE_DENIED", "worker assignments can never execute ACTION operations")
+        if any(requirement.applies_to is PermissionClass.READ
+               and requirement.tool_id in (None, request.tool_id)
+               and requirement.operation_id in (None, request.operation_id)
+               for requirement in (*grant.approval_requirements, *definition.approval_requirements)):
+            self._deny(request, "READ_APPROVAL_REQUIRED")
+            raise AuthorizationDenied("the local READ channel cannot satisfy this approval policy")
+        operation_key = (request.tool_id, request.operation_id)
+        adapter = self._adapters.get(operation_key)
+        if adapter is None:
+            self._deny(request, "TOOL_UNAVAILABLE")
+            raise AuthorizationDenied(f"no controlled adapter is registered for {request.tool_id}:{request.operation_id}")
         self._audit_request(request)
         try:
             self._store.reserve(request, assignment, grant, action=False, definition=definition, now=now)
@@ -735,23 +773,35 @@ class SecureToolGateway:
             self._audit_decision(request, False, ("BUDGET_OR_IDEMPOTENCY",))
             raise
         self._audit_decision(request, True)
-        adapter = self._adapters.get((request.tool_id, request.operation_id))
-        if adapter is None:
-            raise AuthorizationDenied(f"no controlled adapter is registered for {request.tool_id}:{request.operation_id}")
         started = self._clock()
+        expires = min(assignment.expires_at, grant.expires_at)
+        deadline = time.monotonic() + min(
+            (expires - started).total_seconds(), assignment.resource_limits.max_wall_clock_seconds,
+            grant.global_resource_limits.max_wall_clock_seconds)
         failure_code: str | None = None
         for attempt in range(MAX_TOOL_ATTEMPTS):
+            now = self._clock()
+            if min(deadline - time.monotonic(), (expires - now).total_seconds()) <= 0:
+                self._audit_decision(request, False, ("TOOL_DEADLINE_REACHED",))
+                self._tool_failed(request, definition, "TOOL_TIMEOUT", started, attempts=attempt)
             if attempt:
                 try:
+                    self._check_authorization(request, assignment, grant, now)
                     self._store.reserve(request, assignment, grant, action=False, definition=definition,
-                                        now=self._clock(), attempt=attempt)
+                                        now=now, attempt=attempt)
                 except BudgetExceeded:
                     self._audit_decision(request, False, (failure_code, "TOOL_RETRY_BUDGET_EXHAUSTED"))
                     self._tool_failed(request, definition, failure_code, started, attempts=attempt,
                                       retry_blocked=True)
                 self._audit_decision(request, True, (failure_code, "TOOL_RETRY"))
             try:
-                result = _call_with_timeout(adapter, dict(request.arguments), self._tool_timeout)
+                remaining = min(deadline - time.monotonic(), (expires - self._clock()).total_seconds())
+                if remaining <= 0:
+                    raise _ToolTimeout("assignment deadline reached")
+                result = _call_with_timeout(adapter, dict(request.arguments), min(self._tool_timeout, remaining),
+                                            self._adapter_slots)
+            except _ToolCapacityExceeded:
+                self._tool_failed(request, definition, "TOOL_CAPACITY_EXHAUSTED", started, attempts=attempt + 1)
             except _ToolTimeout:
                 failure_code = "TOOL_TIMEOUT"
                 continue
@@ -762,22 +812,24 @@ class SecureToolGateway:
         else:
             self._tool_failed(request, definition, failure_code, started, attempts=MAX_TOOL_ATTEMPTS)
         try:
-            # Canonical serialization is also the gateway's result validation boundary. Malformed or oversized
-            # results are deterministic, so they are not retried.
+            validate_result = self._result_validators.get(operation_key)
+            if validate_result is not None:
+                validate_result(result)
             encoded_result = canonicalize(result)
-            canonical_digest(result)
-            self._store.charge_evidence(request, assignment, grant, len(encoded_result))
-        except Exception as exc:
-            known_budget_failure = isinstance(exc, BudgetExceeded)
-            status = ExecutionStatus.FAILED if known_budget_failure else ExecutionStatus.MALFORMED_RESULT
-            receipt = self._make_receipt(request, definition, status, None,
-                                         "EVIDENCE_BUDGET_EXCEEDED" if known_budget_failure else "MALFORMED_RESULT",
+        except (ValueError, TypeError) as exc:
+            receipt = self._make_receipt(request, definition, ExecutionStatus.MALFORMED_RESULT, None,
+                                         "MALFORMED_RESULT",
                                          started, self._clock())
             self._persist_receipt(request, receipt, None)
-            if known_budget_failure:
-                raise GatewayError(f"tool result exceeded the authorized evidence budget; receipt "
-                                   f"{receipt.receipt_id} records the rejection") from exc
             raise GatewayError(f"tool returned a malformed result; receipt {receipt.receipt_id} records it") from exc
+        try:
+            self._store.charge_evidence(request, assignment, grant, len(encoded_result))
+        except BudgetExceeded as exc:
+            receipt = self._make_receipt(request, definition, ExecutionStatus.FAILED, None,
+                                         "EVIDENCE_BUDGET_EXCEEDED", started, self._clock())
+            self._persist_receipt(request, receipt, None)
+            raise GatewayError(f"tool result exceeded the authorized evidence budget; receipt "
+                               f"{receipt.receipt_id} records the rejection") from exc
         receipt = self._make_receipt(request, definition, ExecutionStatus.SUCCEEDED, result, None, started,
                                      self._clock())
         self._persist_receipt(request, receipt, result)
@@ -818,7 +870,7 @@ class SecureToolGateway:
             return self._make_receipt(request, definition, status, result, error, now, self._clock())
 
         try:
-            outcome = self._store.commit_case_action(request, requester_type=requester_type, now=now,
+            outcome = self._store.commit_case_action(request, requester_type=requester_type, clock=self._clock,
                                                      make_receipt=make_receipt)
         except ActionDenied as exc:
             self._deny(request, exc.code)

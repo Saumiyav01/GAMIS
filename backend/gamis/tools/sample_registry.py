@@ -5,6 +5,9 @@ ToolDefinitions through ToolRegistry.register in exactly the same way.
 """
 from __future__ import annotations
 
+from functools import partial
+from typing import Any
+
 from gamis.schemas.action import ACTION_VERBS
 from gamis.schemas.common import ApprovalType, PermissionClass, Principal, RiskLevel
 from gamis.schemas.policy import ApprovalRequirement, PolicyVersion
@@ -13,6 +16,20 @@ from gamis.tools.mock_tools import MockCaseAction, MockIntelLookup, MockLogSearc
 from gamis.tools.registry import ToolRegistry
 
 SAMPLE_OPERATIONS = {MockLogSearch.name: "search", MockIntelLookup.name: "lookup", MockCaseAction.name: "execute"}
+
+
+def _require_records(result: Any, *, field: str, identifier: str) -> None:
+    records = result.get(field) if isinstance(result, dict) else None
+    if not isinstance(records, list) or any(
+            not isinstance(record, dict) or not isinstance(record.get(identifier), str)
+            or not record[identifier] for record in records):
+        raise ValueError(f"tool output must contain a {field} array of identified records")
+
+
+SAMPLE_RESULT_VALIDATORS = {
+    ("log_search", "search"): partial(_require_records, field="results", identifier="id"),
+    ("intel_lookup", "lookup"): partial(_require_records, field="records", identifier="indicator"),
+}
 
 
 def _text(name: str, required: bool, description: str) -> ArgumentSpec:

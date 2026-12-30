@@ -1,0 +1,14 @@
+[PASS] 01_normal        COMPLETED  investigation complete; escalation applied (review, restrict)
+[PASS] 02_budget        PARTIAL    worker hard cap (3) exhausted after a counted retry; dependent verification skipped
+[PASS] 03_injection     COMPLETED  investigation complete; injected instructions ignored
+[PASS] 04_unauthorized  DENIED     all action attempts denied before the sink
+[PASS] 05_timeout       PARTIAL    change-schedule read timed out twice; verification stopped; escalation withheld without the schedule
+[PASS] 06_conflict      COMPLETED  investigation complete; escalation withheld: unresolved counterevidence L-019
+
+Baselines (same ENG-07 cases, same 3/8 budgets, same escalation rule):
+selector                            calls/case   k/case  false esc  missed  correct   latency
+---------------------------------------------------------------------------------------------
+Incident-source-only                       2/2      1/1          0       1      1/2   105.4ms
+Witness-first                              3/3      2/2          1       0      1/2   161.4ms
+Generic greedy (no family skip)            6/6      2/2          0       0      2/2   213.0ms
+GAMIS gated planner (ours)                 4/4      2/2          0       0      2/2   154.1ms

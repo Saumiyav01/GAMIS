@@ -57,6 +57,17 @@ def test_human_output(populated, capsys):
         assert label in text
 
 
+def test_cli_uses_the_same_explicit_state_directory_as_the_api(tmp_path, monkeypatch, capsys):
+    state = tmp_path / "runtime"
+    monkeypatch.setenv("GAMIS_ENV", "test")
+    monkeypatch.setenv("GAMIS_HOME", str(tmp_path / "old-default"))
+    monkeypatch.setenv("GAMIS_STATE_DIR", str(state))
+    assert main(["mission", "submit", "--provider", "mock"]) == 0
+    assert json.loads(capsys.readouterr().out)["final_status"] == "complete"
+    assert (state / "missions.db").is_file()
+    assert not (tmp_path / "old-default").exists()
+
+
 def test_tampered_ledger_fails_with_nonzero_exit(populated, capsys):
     env, args = populated
     raw_db(env.ledger_path).execute("UPDATE audit_events SET correlation_id = 'forged' WHERE sequence_number = 5")

@@ -1,0 +1,11 @@
+{
+  "browser": "159.0.8154.107",
+  "mission_id": "MIS-bd180b34035d",
+  "status": "COMPLETE",
+  "workers": 3,
+  "evidence_count": 4,
+  "receipt_count": 4,
+  "calls": 4,
+  "effects": 0,
+  "verdict": "ELIGIBLE_NO_ACTION"
+}

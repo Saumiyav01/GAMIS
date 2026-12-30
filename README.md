@@ -491,8 +491,8 @@ those dashboard capabilities remain explicitly unsupported. API schemas and rout
 - Worker tool calls are authenticated with Ed25519 credentials and checked against signed grants and
   assignments, including scope, expiry, revocation, tool registry integrity, operation permission, strict
   arguments, and persistent worker/mission budgets.
-- READ and ACTION permissions are independent. ACTION requires an explicit approval provider and a stable
-  idempotency key. The sample ACTION tool is disabled; the demo issues READ-only assignments.
+- READ and ACTION permissions are independent. The standard local run defaults to READ. The six-scenario demo
+  explicitly enables supervised SQLite effects, uses stable operation keys, and denies isolate without exact approval.
 - An uncertain ACTION is never retried. It remains `UNCERTAIN` until a trusted operator provides a
   reconciliation reference; reconciliation does not redispatch it.
 - The demo uses synthetic, in-memory tool adapters. It is not a production connector and has no real external
@@ -588,7 +588,7 @@ sink work happens.
 |---|---|
 | `review` | Low risk. Requests analyst review on the case; logged through the supervisor. |
 | `restrict` | Automatic with a valid `ACTION` grant; no human approval. The restriction expires **15 minutes** after it is applied. |
-| `isolate` | Requires a valid `ACTION` grant **and** explicit human approval (`approved_by`) recorded on that grant. Agents cannot approve. |
+| `isolate` | Requires a valid `ACTION` grant **and** local operator approval bound to the case, operation ID, expected version and justification. Agents cannot approve. |
 
 `ACTION` grants are separate from the read-only mission grant, expire 15 minutes after issue, and live in the
 gateway's own store; a request only names the grant, so it cannot forge or widen one. Every `case_action`
