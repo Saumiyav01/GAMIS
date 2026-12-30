@@ -84,7 +84,12 @@ def test_production_login_protects_mock_missions_and_dashboard_data(tmp_path, mo
         assert client.get(f"/api/missions/{mission_id}/evidence").json()["evidence"]
         assert client.get(f"/api/missions/{mission_id}/receipts").json()["receipts"]
         assert client.get("/api/ledger?limit=1000").json()["events"]
-        assert client.post("/api/gateway/requests", json={}).status_code == 501
+        # A state-changing request without the CSRF token is refused before any route runs...
+        assert client.post("/api/gateway/requests", json={}).status_code == 403
+        # ...and an authenticated one still cannot submit tool requests directly.
+        direct = client.post("/api/gateway/requests", json={}, headers={"X-CSRF-Token": csrf})
+        assert direct.status_code == 501
+        assert direct.json()["error"]["code"] == "DIRECT_GATEWAY_REQUEST_UNAVAILABLE"
         assert runtime.action_adapter.enabled is False
 
         allowed = client.options("/api/missions", headers={

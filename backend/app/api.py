@@ -512,6 +512,8 @@ def list_agents(request: Request):
 @router.get("/api/evidence")
 def list_evidence(request: Request, mission_id: str | None = None,
                   limit: int = Query(default=200, ge=1, le=1000)):
+    from gamis.evidence.store import EvidenceIntegrityError, EvidenceNotFoundError
+
     ctx = context(request)
     missions = ([mission_id] if mission_id is not None else
                 [row["mission_id"] for row in ctx.runtime.mission_store.list_missions()])
@@ -522,22 +524,27 @@ def list_evidence(request: Request, mission_id: str | None = None,
         for evidence_id in ctx.runtime.evidence.list_evidence_ids(mission_id=current_mission):
             if len(records) >= limit:
                 return {"evidence": records}
-            item = ctx.runtime.evidence.get_evidence(evidence_id)
+            record = {
+                "mission_id": current_mission, "evidence_id": evidence_id,
+                "links": [list(link) for link in ctx.runtime.evidence.evidence_links(evidence_id)],
+                "claim_relations": [list(relation) for relation in
+                                    ctx.runtime.evidence.claims_for_evidence(evidence_id)],
+            }
+            try:
+                item = ctx.runtime.evidence.get_evidence(evidence_id)
+            except EvidenceIntegrityError as exc:
+                # Fail closed: report the failed check, never the unverified content.
+                records.append({**record, "item": None, "sanitized_view": None,
+                                "integrity": {"status": exc.check.status.value,
+                                              "failure_codes": list(exc.check.failure_codes)}})
+                continue
             view = None
-            from gamis.evidence.store import EvidenceNotFoundError
-
             try:
                 view = ctx.runtime.evidence.get_sanitized_view(evidence_id).model_dump(mode="json")
             except EvidenceNotFoundError:
                 pass
-            records.append({
-                "mission_id": current_mission, "item": item.model_dump(mode="json"),
-                "sanitized_view": view,
-                "links": [list(link) for link in ctx.runtime.evidence.evidence_links(evidence_id)],
-                "claim_relations": [list(relation) for relation in
-                                    ctx.runtime.evidence.claims_for_evidence(evidence_id)],
-                "integrity": {"status": "VERIFIED"},
-            })
+            records.append({**record, "item": item.model_dump(mode="json"), "sanitized_view": view,
+                            "integrity": {"status": "VERIFIED"}})
     return {"evidence": records}
 
 

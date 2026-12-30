@@ -185,3 +185,25 @@ def test_cors_is_limited_to_local_development_origins(api_client):
         "Origin": "https://example.invalid", "Access-Control-Request-Method": "POST",
     })
     assert "access-control-allow-origin" not in remote.headers
+
+
+def test_evidence_listing_fails_closed_on_an_integrity_failure(api_client):
+    import os
+    import stat
+
+    client, runtime = api_client
+    report = runtime.submit(DEFAULT_OBJECTIVE)
+    evidence_ids = runtime.evidence.list_evidence_ids(mission_id=report.mission_id)
+    target = runtime.evidence.get_evidence(evidence_ids[0])
+    path = runtime.evidence.content.path_for(target.integrity_digest)
+    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    path.write_bytes(b'{"tampered":true}')
+
+    response = client.get(f"/api/missions/{report.mission_id}/evidence")
+    assert response.status_code == 200, response.text
+    records = {r["evidence_id"]: r for r in response.json()["evidence"]}
+    failed = records[target.evidence_id]
+    assert failed["item"] is None and failed["sanitized_view"] is None
+    assert failed["integrity"]["status"] != "VERIFIED"
+    assert "CORRUPTED_CONTENT" in failed["integrity"]["failure_codes"]
+    assert any(r["integrity"]["status"] == "VERIFIED" and r["item"] for r in records.values())
