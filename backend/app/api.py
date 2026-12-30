@@ -293,7 +293,7 @@ def health(request: Request) -> dict[str, Any]:
         "provider_endpoint": (ctx.runtime.configuration.endpoint
                               if ctx.runtime.configuration.provider == "ollama" else None),
         "mock_mode": ctx.runtime.configuration.provider == "mock",
-        "action_enabled": False,
+        "action_enabled": bool(getattr(ctx.runtime, "action_enabled", False)),
         "ledger_id": head.ledger_id, "ledger_sequence": head.sequence_number,
         "timestamp": ctx.runtime.clock().isoformat(),
     }

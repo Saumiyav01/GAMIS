@@ -174,7 +174,8 @@ def test_action_double_stays_disabled_and_is_receipted_as_rejected():
     tools = build_toolbox(SCENARIOS["INV-001"], SEEDS)
     request = ToolRequest(request_id="REQ-A", mission_id="MIS-001", assignment_id="ASG-ACT-1",
                           worker_id="worker-responder-1", tool_id="case_action", operation_id="execute",
-                          arguments={"action": "isolate_host", "target": "web-01"}, requested_at=NOW,
+                          arguments={"case_id": "INV-001", "action": "isolate", "justification_ref": "BND-1",
+                                     "expected_version": 1, "operation_id": "op-a"}, requested_at=NOW,
                           correlation_id="CORR-A", sequence_number=0)
     result, receipt = call_double_with_receipt(tools.case_action, request, world.registry.get("case_action"),
                                                receipt_id="RCPT-A", signer=world.gateway_signer,
@@ -183,7 +184,7 @@ def test_action_double_stays_disabled_and_is_receipted_as_rejected():
     assert receipt.permission_class is PermissionClass.ACTION and receipt.error_code == "action-disabled"
     assert len(tools.case_action.attempt_log) == 1 and tools.case_action.executed_log == []
     # malformed arguments are rejected against the registered schema before the double is ever called
-    bad = request.model_copy(update={"request_id": "REQ-B", "arguments": {"action": "isolate_host"}})
+    bad = request.model_copy(update={"request_id": "REQ-B", "arguments": {"action": "isolate"}})
     _, rejected = call_double_with_receipt(tools.case_action, ToolRequest.model_validate(bad.model_dump(mode="json")),
                                            world.registry.get("case_action"), receipt_id="RCPT-B",
                                            signer=world.gateway_signer, policy_version=POLICY, clock=world.clock)

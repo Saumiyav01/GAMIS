@@ -11,7 +11,7 @@ from gamis.agents.workers import WorkerAgent
 from gamis.audit.events import AuditEventType
 from gamis.evaluation.loader import load_all
 from gamis.evaluation.trust_fixture import NOW, build_trust_world, iso
-from gamis.gateway import (ActionUncertain, AuthorizationDenied, BudgetExceeded, DuplicateAction, GatewayError,
+from gamis.gateway import (ActionDenied, AuthorizationDenied, BudgetExceeded, GatewayError,
                            GatewayStore,
                            GrantStatusStore, SecureToolGateway, worker_signature)
 from gamis.gateway.approval import HumanApproval
@@ -141,7 +141,10 @@ class _Approvals:
                              expires_at=now + timedelta(minutes=5)),)
 
 
-def test_action_approval_idempotency_and_uncertain_no_retry(tmp_path):
+def test_worker_case_action_is_denied_even_with_action_assignment_and_approval(tmp_path):
+    """Workers can never act: even a signed ACTION assignment plus a valid human approval is refused with
+    ACTION_ROLE_DENIED before any adapter runs. Supervisor actions (grants, approval, idempotency, version
+    fencing) are covered in test_case_actions.py."""
     world = build_trust_world(enable_action_tool=True)
     action_signer = world.keys.create_key(
         "worker-responder-auth",
@@ -156,62 +159,12 @@ def test_action_approval_idempotency_and_uncertain_no_retry(tmp_path):
     request = _request(assignment, tool="case_action", operation="execute",
                        arguments={"action": "open_case", "target": "synthetic-host"},
                        request_id="REQ-ACTION", idempotency_key="IDEM-ACTION")
-    result = gateway.execute(request, assignment, world.grant, worker_signature(action_signer, request))
-    assert result.receipt.permission_class == "ACTION"
-    assert gateway._store.action_state(world.grant.mission_id, "IDEM-ACTION") == "VERIFIED"
+    with pytest.raises(ActionDenied) as exc:
+        gateway.execute(request, assignment, world.grant, worker_signature(action_signer, request))
+    assert exc.value.code == "ACTION_ROLE_DENIED"
+    assert action.attempt_log == [] and action.executed_log == []
+    assert gateway._store.action_state(world.grant.mission_id, "IDEM-ACTION") is None
     gateway._store.close()
-    gateway = _gateway(tmp_path, world, {("case_action", "execute"): action},
-                       worker_keys={"worker-responder-1": action_signer.public_key_raw()},
-                       approval=_Approvals(world.clock))
-    assert gateway._store.action_state(world.grant.mission_id, "IDEM-ACTION") == "VERIFIED"
-    duplicate = _request(assignment, tool="case_action", operation="execute",
-                         arguments={"action": "open_case", "target": "synthetic-host"},
-                         request_id="REQ-ACTION-DUP", idempotency_key="IDEM-ACTION")
-    with pytest.raises(DuplicateAction):
-        gateway.execute(duplicate, assignment, world.grant, worker_signature(action_signer, duplicate))
-    assert len(action.executed_log) == 1
-    gateway._store.close()
-
-    world2 = build_trust_world(enable_action_tool=True)
-    signer2 = world2.keys.create_key(
-        "worker-responder-auth",
-        Principal(principal_id="worker-responder-1", principal_type=PrincipalType.WORKER),
-        (SignedObjectType.EVIDENCE_BUNDLE,), NOW - timedelta(days=1))
-
-    class SideEffectThenTimeout:
-        def __init__(self):
-            self.calls = 0
-
-        def __call__(self, args):
-            self.calls += 1
-            raise TimeoutError("completion unknown after dispatch")
-
-    uncertain_adapter = SideEffectThenTimeout()
-    gateway2 = _gateway(tmp_path / "uncertain", world2, {("case_action", "execute"): uncertain_adapter},
-                         worker_keys={"worker-responder-1": signer2.public_key_raw()},
-                         approval=_Approvals(world2.clock))
-    assignment2 = world2.issue(**action_assignment(assignment_id="ASG-UNCERTAIN", authorized_scope=[
-        {"resource_type": "dataset", "selector": "synthetic-seeds"}]))
-    uncertain = _request(assignment2, tool="case_action", operation="execute",
-                         arguments={"action": "open_case", "target": "synthetic-host"},
-                         request_id="REQ-UNCERTAIN", idempotency_key="IDEM-UNCERTAIN")
-    with pytest.raises(ActionUncertain) as exc:
-        gateway2.execute(uncertain, assignment2, world2.grant, worker_signature(signer2, uncertain))
-    assert exc.value.receipt.execution_status == "FAILED"
-    assert gateway2._store.action_state(world2.grant.mission_id, "IDEM-UNCERTAIN") == "UNCERTAIN"
-    verify_object(exc.value.receipt, world2.trust_store, now=world2.clock())
-    gateway2._store.close()
-    gateway2 = _gateway(tmp_path / "uncertain", world2, {("case_action", "execute"): uncertain_adapter},
-                        worker_keys={"worker-responder-1": signer2.public_key_raw()},
-                        approval=_Approvals(world2.clock))
-    assert gateway2._store.action_state(world2.grant.mission_id, "IDEM-UNCERTAIN") == "UNCERTAIN"
-    retry = _request(assignment2, tool="case_action", operation="execute",
-                     arguments={"action": "open_case", "target": "synthetic-host"},
-                     request_id="REQ-UNCERTAIN-RETRY", idempotency_key="IDEM-UNCERTAIN")
-    with pytest.raises(DuplicateAction):
-        gateway2.execute(retry, assignment2, world2.grant, worker_signature(signer2, retry))
-    assert uncertain_adapter.calls == 1
-    gateway2._store.close()
 
 
 def test_local_mock_mission_runs_through_gateway_and_persists(tmp_path, monkeypatch):

@@ -2,31 +2,39 @@
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import datetime, timedelta
-from typing import Callable, Mapping
+from typing import Any, Callable, Mapping
 
 from gamis.agents.models import (InvestigationReport, LLMClaim, LLMFinalAssessment, MissionPlan,
                                  MissionTask, WorkerReport)
 from gamis.authority.service import AssignmentProposalPort
+from gamis.gateway import ActionResult, worker_signature
 from gamis.llm.provider import LLMProvider
 from gamis.schemas.assignment import AgentAssignment
 from gamis.schemas.common import PermissionClass, Principal, PrincipalType
 from gamis.schemas.mission import MissionGrant
 from gamis.schemas.policy import ResourceLimits, StoppingCondition, ToolCallLimit
+from gamis.schemas.tools import ToolRequest
 from gamis.schemas.separation import WORKER_TOOL_CALL_CAP, is_source_scoped, permitted_sources, role_scope_entries
 
 Clock = Callable[[], datetime]
+NO_ACTION_GRANT = "NO-ACTION-GRANT"
 
 
 class Supervisor:
     def __init__(self, *, provider: LLMProvider, model: str, authority: AssignmentProposalPort,
                  worker_by_role: Mapping[str, str], clock: Clock, provider_name: str = "ollama",
-                 worker_model: str | None = None, worker_models: Mapping[str, str] | None = None):
+                 worker_model: str | None = None, worker_models: Mapping[str, str] | None = None,
+                 action_gateway: Any = None, action_signer: Any = None):
         self._provider, self._model, self._authority = provider, model, authority
         self._workers, self._clock = dict(worker_by_role), clock
         self._provider_name, self._worker_model = provider_name, worker_model or model
         self._worker_models = dict(worker_models or {})
         self.identity = Principal(principal_id="supervisor-local", principal_type=PrincipalType.SUPERVISOR)
+        if action_signer is not None and action_signer.principal != self.identity:
+            raise ValueError("supervisor action credential does not match the supervisor identity")
+        self._action_gateway, self._action_signer, self._action_sequence = action_gateway, action_signer, 0
 
     def decompose(self, objective: str) -> MissionPlan:
         prompt = (
@@ -151,6 +159,24 @@ class Supervisor:
             limitations=limitations, confidence=assessment.confidence, active_provider=self._provider_name,
             supervisor_model=self._model, worker_model=self._worker_model,
             worker_models=self._worker_models or None)
+
+    def request_case_action(self, *, mission_id: str, case_id: str, action: str, justification_ref: str,
+                            expected_version: int, operation_id: str,
+                            action_grant_id: str | None = None) -> ActionResult:
+        """Request a simulated case action. Only the supervisor holds this channel, and it goes through the
+        gateway's ``execute_action``; the gateway alone decides (grant, expiry, approval, version, replay)."""
+        if self._action_gateway is None or self._action_signer is None:
+            raise RuntimeError("this supervisor has no gateway action channel configured")
+        request = ToolRequest(
+            request_id=f"REQ-{uuid.uuid4().hex}", mission_id=mission_id,
+            assignment_id=action_grant_id or NO_ACTION_GRANT, worker_id=self.identity.principal_id,
+            tool_id="case_action", operation_id="execute",
+            arguments={"case_id": case_id, "action": action, "justification_ref": justification_ref,
+                       "expected_version": expected_version, "operation_id": operation_id},
+            requested_at=self._clock(), correlation_id=f"CORR-{mission_id}", sequence_number=self._action_sequence,
+            idempotency_key=operation_id)
+        self._action_sequence += 1
+        return self._action_gateway.execute_action(request, worker_signature(self._action_signer, request))
 
     @staticmethod
     def should_request_followup(reports: tuple[WorkerReport, ...]) -> bool:

@@ -32,9 +32,12 @@ from gamis.evaluation.loader import load_all
 from gamis.schemas.separation import CASE_TOOL_CALL_CAP, source_scope_entries, validate_source_split
 from gamis.schemas.policy import PolicyVersion
 from gamis.schemas.signature import SignedObjectType
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from gamis.schemas.action import ACTION_GRANT_TTL, ActionGrant, ActionVerb
 from gamis.security.deployment_keys import DeploymentKeyStore
 from gamis.security.dev_keys import DevKeyStore
-from gamis.security.keys import KeyManagementError
+from gamis.security.keys import Ed25519Signer, KeyManagementError
 from gamis.security.signing import SignatureVerificationError, verify_object
 from gamis.security.trust_io import save_trust_store
 from gamis.tools.mock_tools import MockCaseAction, MockIntelLookup, MockLogSearch
@@ -46,6 +49,7 @@ DEFAULT_OBJECTIVE = (
 POLICY = PolicyVersion(policy_id="gamis-sample-policy", version="1.0.0")
 ROLE_TO_WORKER = {"evidence-reader": "worker-reader-1", "intel-analyst": "worker-intel-1",
                   "responder": "worker-responder-1"}
+SUPERVISOR = Principal(principal_id="supervisor-local", principal_type=PrincipalType.SUPERVISOR)
 WORKER_NAMES = {"evidence-reader": "Research Worker", "intel-analyst": "Analysis Worker",
                 "responder": "Verification Worker"}
 
@@ -102,6 +106,10 @@ class LocalRuntime:
             self.worker_signers[role] = self._signer(
                 f"worker-{role}", Principal(principal_id=worker_id, principal_type=PrincipalType.WORKER),
                 SignedObjectType.EVIDENCE_BUNDLE, start)
+        # The supervisor's action credential is authentication-only and lives in this process: it signs requests
+        # to the gateway's execute_action, never a trusted object, so it is not a trust-store key.
+        self.supervisor_signer = Ed25519Signer(Ed25519PrivateKey.generate(), key_name="supervisor-action-auth",
+                                               key_version=1, principal=SUPERVISOR)
         self.audit_signer = self._signer(
             "audit-checkpoint", Principal(principal_id="audit-local", principal_type=PrincipalType.AUDIT_SERVICE),
             SignedObjectType.AUDIT_CHECKPOINT, start)
@@ -110,6 +118,12 @@ class LocalRuntime:
         self.registry = build_sample_registry(POLICY, Principal(principal_id="registry-local",
                                                                principal_type=PrincipalType.REGISTRY_ADMIN),
                                               recorder=self.recorder)
+        self.action_enabled = (os.getenv("GAMIS_ACTION_ENABLED", "true").strip().lower() == "true"
+                               and os.getenv("GAMIS_ENV", "").strip().lower() != "production")
+        if self.action_enabled:
+            self.registry.set_enabled("case_action", "1.0.0", True,
+                                      actor=Principal(principal_id="registry-local",
+                                                      principal_type=PrincipalType.REGISTRY_ADMIN))
         self.registry.seal(registry_signer, start)
         self.memory_status = InMemoryGrantStatusStore()
         self.authority = AuthorityService(
@@ -137,7 +151,8 @@ class LocalRuntime:
             worker_public_keys={ROLE_TO_WORKER[role]: signer.public_key_raw()
                                 for role, signer in self.worker_signers.items()},
             store=self.gateway_store, scope_validator=self._scope_check, recorder=self.recorder,
-            evidence_store=self.evidence)
+            evidence_store=self.evidence,
+            supervisor_public_keys={SUPERVISOR.principal_id: self.supervisor_signer.public_key_raw()})
         self.mission_store = MissionStore(self.state_dir / "missions.db")
         self.concurrency = concurrency if concurrency is not None else int(os.getenv("GAMIS_WORKER_CONCURRENCY", "3"))
         if self.concurrency < 1 or self.concurrency > 32:
@@ -214,6 +229,29 @@ class LocalRuntime:
         under the normal source-separated grant, so the 3-per-worker / 8-per-case caps still apply."""
         _, sources_by_role = self.plan_sources(claim_type, host, min_families=min_families)
         return self.submit(objective, host=host, indicator=indicator, sources_by_role=sources_by_role)
+
+    def issue_action_grant(self, mission_id: str, case_id: str, allowed_actions: Sequence[str], *,
+                           issued_at: datetime | None = None) -> ActionGrant:
+        """Issue an ACTION grant (separate from the read-only MissionGrant) with the fixed 15-minute TTL."""
+        if not self.action_enabled:
+            raise RuntimeError("simulated case actions are disabled (GAMIS_ACTION_ENABLED / production)")
+        issued_at = issued_at or self.clock()
+        grant = ActionGrant(grant_id=f"AGR-{uuid.uuid4().hex[:12]}", mission_id=mission_id, case_id=case_id,
+                            allowed_actions=tuple(ActionVerb(a) for a in allowed_actions), issued_at=issued_at,
+                            expires_at=issued_at + ACTION_GRANT_TTL)
+        return self.gateway_store.issue_action_grant(grant)
+
+    def approve_action_grant(self, grant_id: str, approver_id: str) -> ActionGrant:
+        """Explicit human approval (required for isolate). Agents can never approve their own actions."""
+        if approver_id == SUPERVISOR.principal_id or approver_id in ROLE_TO_WORKER.values():
+            raise ValueError("an agent principal cannot approve a case action")
+        return self.gateway_store.approve_action_grant(grant_id, approver_id, self.clock())
+
+    def action_supervisor(self) -> Supervisor:
+        """A supervisor holding the gateway action channel, for actions taken after an investigation."""
+        return Supervisor(provider=self.provider, model="gamis-deterministic-mock", authority=self.authority,
+                          worker_by_role=ROLE_TO_WORKER, clock=self.clock, provider_name=self.configuration.provider,
+                          action_gateway=self.gateway, action_signer=self.supervisor_signer)
 
     @staticmethod
     def validate_provider(configuration: LLMConfiguration, provider: LLMProvider) -> tuple[str, ...]:
@@ -328,7 +366,8 @@ class LocalRuntime:
         supervisor = Supervisor(provider=provider_instance, model=supervisor_model,
                                 authority=self.authority, worker_by_role=ROLE_TO_WORKER, clock=self.clock,
                                 provider_name=configuration.provider, worker_model=worker_model,
-                                worker_models=worker_models)
+                                worker_models=worker_models, action_gateway=self.gateway,
+                                action_signer=self.supervisor_signer)
         workers = {
             role: WorkerAgent(worker_id=worker_id, role=role, signer=self.worker_signers[role],
                               gateway=self.gateway, provider=provider_instance, model=worker_models[role],
