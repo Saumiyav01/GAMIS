@@ -15,3 +15,7 @@ Append a dated entry after each GAMIS work request. Record what changed, what wa
 **Current limits.** Evidence eligibility comes from trusted in-process inputs. The trial's one-read limit applies to each invocation. Selected outcomes and sensitivities are available through the Python package. Remaining MVP work includes stored case reads, persistent broker quotas, signed authority integration, a version-checked transactional review flag and receipt, and durable reporting. A paired benchmark, Linux observation, and independently retained checkpoint validation are later phases. A counterevidence finding remains unresolved in this first slice.
 
 **Entry point.** Call `gamis.dual_evidence.workflow.run_read_trial` with a validated case snapshot, registered families, permitted query descriptors, and a trusted reader. The focused test command from the project root is `python -m pytest backend/tests/unit/test_dual_evidence.py -q`.
+
+## 2026-12-30 — Phase 1 integration and verification
+
+Integrated the reviewed upstream main, trace viewer and Live Run with the local ancestry and evidence trial. Hardened default policy, exact local approval, case quotas, retry authority and adapter output handling. Built the backend and React app, passed 607 tests and both verifiers, and reproduced a complete mission in Chrome with independent SQLite read-back from the clean clone of 2d39a17. See the [Phase 1 completion report](phase1/COMPLETION_REPORT.md).

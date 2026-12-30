@@ -8,69 +8,71 @@
     "cryptography": "51.0.1"
   },
   "worker_concurrency": 1,
-  "peak_python_allocations_bytes_small_run": 609766,
+  "peak_python_allocations_bytes_small_run": 614567,
   "results": {
     "assignment_sign": {
       "samples": 100,
-      "operations_per_second": 2435.43,
-      "p50_ms": 0.397,
-      "p95_ms": 0.4801,
-      "p99_ms": 0.5138
+      "operations_per_second": 2545.84,
+      "p50_ms": 0.3857,
+      "p95_ms": 0.4399,
+      "p99_ms": 0.4682
     },
     "signature_verify": {
       "samples": 100,
-      "operations_per_second": 2024.96,
-      "p50_ms": 0.489,
-      "p95_ms": 0.5462,
-      "p99_ms": 0.5874
+      "operations_per_second": 2059.15,
+      "p50_ms": 0.4748,
+      "p95_ms": 0.5402,
+      "p99_ms": 0.5856
     },
     "policy_check": {
       "samples": 100,
-      "operations_per_second": 957.84,
-      "p50_ms": 1.0301,
-      "p95_ms": 1.1441,
-      "p99_ms": 1.1607
+      "operations_per_second": 946.01,
+      "p50_ms": 1.0418,
+      "p95_ms": 1.1944,
+      "p99_ms": 1.2219
     },
     "budget_reserve": {
       "samples": 100,
-      "operations_per_second": 5316.09,
-      "p50_ms": 0.1812,
-      "p95_ms": 0.2278,
-      "p99_ms": 0.2406
+      "operations_per_second": 5236.44,
+      "p50_ms": 0.1852,
+      "p95_ms": 0.2272,
+      "p99_ms": 0.2568
     },
     "governed_read_includes_adapter_and_persistence": {
       "samples": 100,
-      "operations_per_second": 121.19,
-      "p50_ms": 7.9457,
-      "p95_ms": 9.0188,
-      "p99_ms": 12.6943
+      "operations_per_second": 123.27,
+      "p50_ms": 8.0088,
+      "p95_ms": 8.7265,
+      "p99_ms": 9.0329
     },
     "raw_synthetic_read": {
       "samples": 100,
-      "operations_per_second": 42532.07,
-      "p50_ms": 0.0217,
-      "p95_ms": 0.0327,
-      "p99_ms": 0.0462
+      "operations_per_second": 47023.4,
+      "p50_ms": 0.0205,
+      "p95_ms": 0.0248,
+      "p99_ms": 0.0373
     },
     "audit_append": {
       "samples": 100,
-      "operations_per_second": 1966.98,
-      "p50_ms": 0.5032,
-      "p95_ms": 0.5699,
-      "p99_ms": 0.5975
+      "operations_per_second": 2006.63,
+      "p50_ms": 0.4936,
+      "p95_ms": 0.5532,
+      "p99_ms": 0.5969
     },
     "audit_verify_fixed_chain": {
       "samples": 100,
-      "operations_per_second": 3.99,
-      "p50_ms": 247.9207,
-      "p95_ms": 261.5474,
-      "p99_ms": 279.4285,
+      "operations_per_second": 4.09,
+      "p50_ms": 243.1121,
+      "p95_ms": 250.9977,
+      "p99_ms": 256.5501,
       "events": 1150
     },
     "end_to_end_mock_mission": {
-      "samples": 30,
-      "operations_per_second": 2.61,
-      "p50_ms": 382.1527
+      "samples": 100,
+      "operations_per_second": 1.95,
+      "p50_ms": 512.221,
+      "p95_ms": 686.8699,
+      "p99_ms": 704.112
     }
   }
 }

@@ -70,7 +70,7 @@ python -m gamis verify --ledger "$GAMIS_STATE_DIR/audit.db" \
   --evidence-db "$GAMIS_STATE_DIR/evidence.db" \
   --content-dir "$GAMIS_STATE_DIR/evidence-objects" \
   --trust-store "$GAMIS_STATE_DIR/trust.json"
-python scripts/benchmark_phase1.py --samples 100 --missions 30
+python scripts/benchmark_phase1.py --samples 100 --missions 100
 ```
 
 Use a fresh state directory for each isolated test run. CLI and API both prefer `GAMIS_STATE_DIR`, then `GAMIS_HOME`, then the user’s `.gamis` directory. The synthetic validation holds API and browser traffic on loopback and needs no model server, database server, hardware, or external service.

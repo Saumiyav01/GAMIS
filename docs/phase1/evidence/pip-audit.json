@@ -1,0 +1,6 @@
+{
+  "tool": "pip-audit 2.10.1",
+  "audited_dependencies": 36,
+  "reported_vulnerabilities": 0,
+  "skipped_dependencies": []
+}

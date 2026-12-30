@@ -8,7 +8,7 @@
 Baselines (same ENG-07 cases, same 3/8 budgets, same escalation rule):
 selector                            calls/case   k/case  false esc  missed  correct   latency
 ---------------------------------------------------------------------------------------------
-Incident-source-only                       2/2      1/1          0       1      1/2   105.4ms
-Witness-first                              3/3      2/2          1       0      1/2   161.4ms
-Generic greedy (no family skip)            6/6      2/2          0       0      2/2   213.0ms
-GAMIS gated planner (ours)                 4/4      2/2          0       0      2/2   154.1ms
+Incident-source-only                       2/2      1/1          0       1      1/2    91.3ms
+Witness-first                              3/3      2/2          1       0      1/2   134.0ms
+Generic greedy (no family skip)            6/6      2/2          0       0      2/2   176.6ms
+GAMIS gated planner (ours)                 4/4      2/2          0       0      2/2   149.9ms

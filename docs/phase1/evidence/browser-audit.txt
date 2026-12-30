@@ -1,0 +1,11 @@
+GAMIS verify: PASSED
+  ledger id          : gamis-local-audit
+  events checked     : 56 (sequence 1..56)
+  head hash          : 7c6957d3db42058a9f389afcdefa1fcdc6dd25406b7a18d355a5e64dc73eed85
+  hash chain         : VERIFIED
+  checkpoint sigs    : NONE
+  checkpoint consist.: NONE
+  trusted checkpoint : NONE
+  evidence           : PASSED (4 items, 3 bundles, 4 receipts)
+  evidence/audit     : PASSED
+  warning: no signed checkpoint: truncation of the newest events or a rewrite of the entire history cannot be detected from the hash chain alone

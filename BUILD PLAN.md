@@ -2,13 +2,13 @@
 
 ## GAMIS software MVP | Build plan and verification report
 
-Created 30 December 2026 · Current phase 1 · Build status IN PROGRESS · Release BLOCKED
+Created 30 December 2026 · Current phase 1 · Build status VERIFIED · Phase 2 PLANNED · Release BLOCKED
 
 This file is the single ongoing software build record. Update it in place after each work session. Keep previous attempts, including failures. The existing docs/WORK_STATUS.md is historical background. Preserve it. Hardware, robotics, eBPF and TPM are deferred.
 
 ## Phase control
 
-1. Work in order. Only Phase 1 is open. Change PLANNED to IN PROGRESS when work begins. Update the table and current phase line together.
+1. Work in order. Open only the next eligible phase. Change PLANNED to IN PROGRESS when work begins. Update the table and current phase line together.
 2. Log changes, files, algorithms, reasoning, exact references used and test output under the relevant phase. Check a task only after verifying it. Enter NONE with a reason if no book was consulted.
 3. Run the phase tests, regression tests for all prior phases and a separate cross-check against an independent source of truth on the same revision. Prefer a second reviewer. When working alone, record the independent method explicitly.
 4. A failure, missing dependency, skipped required test or unverifiable result sets BLOCKED. Record the cause, fix and rerun as a new dated entry. Retain the failed result. A later change that invalidates an earlier pass reopens that phase and blocks downstream sign-off.
@@ -22,8 +22,8 @@ The inspected checkout was at 535d244, one commit ahead and thirteen behind fetc
 
 | Phase | Workstream | State | Tested revision | Tests / cross-check | Reviewer / date |
 |---|---|---|---|---|---|
-| 1 | Repository and integration baseline | IN PROGRESS | b026506 baseline | Initial regression / final cross-check pending | Codex |
-| 2 | Evidence intelligence | LOCKED | — | Pending / Pending | — |
+| 1 | Repository and integration baseline | VERIFIED | 2d39a17 | 607 passed / clean Chrome, SQLite and wheel cross-check | Codex · 2026-12-30 |
+| 2 | Evidence intelligence | PLANNED | — | Pending / Pending | — |
 | 3 | Live AI integration | LOCKED | — | Pending / Pending | — |
 | 4 | Authorization and software containment | LOCKED | — | Pending / Pending | — |
 | 5 | Real data ingestion | LOCKED | — | Pending / Pending | — |
@@ -71,9 +71,9 @@ Use npm ci after the lockfile has been integrated. Record any skipped tests indi
 
 ### Planned changes
 
-- [ ] Preserve local commit 535d244, all untracked work and any newer edits in a verified backup. Keep reference books and secrets out of Git. Fetch and record current branch tips. Review the README and architecture SVG on the local branch.
-- [ ] Create an integration branch from the reviewed remote main. Check ancestry before merging. At planning time main includes evidence-gating and live-interactive-ui includes trace-viewer. Reconcile the local dual_evidence package and tests with aggregation/gating.py and planner.py. Document one public evidence decision interface and its owner.
-- [ ] Install pinned project dependencies. Record Python and Node versions. Connect frontend, API and mock runtime. Reconcile README, implementation status and actual supported run modes.
+- [x] Preserve local commit 535d244, all untracked work and any newer edits in a verified backup. Keep reference books and secrets out of Git. Fetch and record current branch tips. Review the README and architecture SVG on the local branch.
+- [x] Create an integration branch from the reviewed remote main. Check ancestry before merging. At planning time main includes evidence-gating and live-interactive-ui includes trace-viewer. Reconcile the local dual_evidence package and tests with aggregation/gating.py and planner.py. Document one public evidence decision interface and its owner.
+- [x] Install pinned project dependencies. Record Python and Node versions. Connect frontend, API and mock runtime. Reconcile README, implementation status and actual supported run modes.
 
 **Planned algorithms and techniques** — Git ancestry checks, schema contracts, adapter pattern, deterministic fixtures. Expose one evidence policy interface before changing how decisions are made.
 
@@ -81,10 +81,10 @@ Use npm ci after the lockfile has been integrated. Record any skipped tests indi
 
 ### Verification gate
 
-- [ ] **Functional tests** — Run the full backend suite including dashboard, deployment, mission stream and local dual-evidence tests. Build the React app and submit one mock mission through the UI.
-- [ ] **Independent cross-check** — Repeat from a clean checkout of the integration commit. Compare the UI mission ID, worker count, evidence IDs, final status and budget totals with API responses and persisted receipts. Compare preserved local files against the backup.
-- [ ] **Regression** — Run the common suite and all applicable prior checks on the same revision.
-- [ ] **Exit criteria** — All required tests pass, the frontend builds, a fresh checkout reproduces the mission and all local work is accounted for.
+- [x] **Functional tests** — Run the full backend suite including dashboard, deployment, mission stream and local dual-evidence tests. Build the React app and submit one mock mission through the UI.
+- [x] **Independent cross-check** — Repeat from a clean checkout of the integration commit. Compare the UI mission ID, worker count, evidence IDs, final status and budget totals with API responses and persisted receipts. Compare preserved local files against the backup.
+- [x] **Regression** — Run the common suite and all applicable prior checks on the same revision.
+- [x] **Exit criteria** — All required tests pass, the frontend builds, a fresh checkout reproduces the mission and all local work is accounted for.
 
 ### Phase 1 implementation and verification log
 
@@ -112,6 +112,13 @@ Duplicate this entry for each attempt and keep previous entries. Initial status 
 - Starting checkout `535d244` plus existing local files. Initial collection failed without FastAPI. Cached dependencies yielded 485 passing tests with the API module excluded. Installing the declared dependencies and allowing local sockets produced 490 passing tests with the full suite.
 - Integrated base `b026506` yielded 579 passing tests with the three ASGI suites omitted in the default sandbox. The React lockfile install and TypeScript/Vite build passed. Running the full integrated suite and performing the browser-to-SQLite cross-check are pending.
 - Hardening in progress. Focus areas are read-only defaults, scope-bound approvals, shared quota ordering, retry authority, output structure, and repeatable local startup.
+
+### 2026-12-30 verification and gate decision
+
+- The clean clone and fresh pinned environment of `2d39a17` passed 607 backend tests with zero failed, skipped or blocked. The two standalone verifiers and six demonstration scenarios also passed. A backup comparison preserved reference and local trial files, and Git ancestry checks verified all four reviewed tips.
+- TypeScript/Vite built from the lockfile on the clean clone. The independent Chrome/SQLite check observed one completed read-only mission with three workers, four evidence records, four receipts, four calls and no effects. A separate installed wheel completed its mock mission and passed the verifier from outside the source checkout.
+- The Vite lock remediation reduced the public npm advisory count from two to zero. The pinned Python advisory check found zero. The build, full suite, benchmark method and results, controls and limitations are in the [Phase 1 validation report](docs/phase1/VALIDATION_REPORT.md) and [evidence files](docs/phase1/evidence).
+- Codex completed the independent data-source cross-check by comparing browser, API and SSE fields with SQL and the standalone verifier. The tested source revision satisfies the Phase 1 gate. Phase 2 is eligible to start. The overall MVP release remains blocked on later phases.
 
 ## Phase 2 — Evidence intelligence
 

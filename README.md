@@ -529,9 +529,9 @@ those dashboard capabilities remain explicitly unsupported. API schemas and rout
   executions. `mission resume` requires an ACTIVE, unexpired, signature-valid grant and verified checkpoint;
   it does not refresh expired assignments or reactivate suspended/revoked grants. Incomplete work that cannot
   be safely authorized again remains partial.
-- The synthetic demo grants READ only and disables ACTION, so it has no outstanding human approval to restore.
-  Protected ACTION approvals remain request-bound and must be revalidated for each dispatch; approval tokens are
-  never replayed during recovery. The assignment issuance ledger and worker directory remain in-memory services;
+- Standard local runs issue READ grants. The six-scenario demo explicitly enables simulated effects.
+  The gateway revalidates stored exact-operation approval at protected dispatch. The assignment issuance ledger
+  and worker directory remain in-memory services;
   persisted signed assignments are cryptographically checked and restored to the Authority's accounting ledger
   during an authorized resume.
 
@@ -545,17 +545,16 @@ python -m pip install -e ".\backend[dev]"
 python -m pytest .\backend\tests
 ```
 
-From the repository root, `python -m pytest .\backend\tests -q` runs the full suite (571 tests at the time of
-writing). Continuous integration (`.github/workflows/ci.yml`) runs `python -m pytest backend/tests -q` on every
+From the repository root, `python -m pytest .\backend\tests -q` runs the full suite. The [Phase 1 validation report](docs/phase1/VALIDATION_REPORT.md) records the tested revision and counts. Continuous integration (`.github/workflows/ci.yml`) runs `python -m pytest backend/tests -q` on every
 push and pull request to `main` and `feature/evidence-gating`. The TechGenium demo and its JSON traces:
 
 ```powershell
 python .\backend\scripts\demo.py --export-json frontend\public\traces
 ```
 
-## 15. Build the single source archive
+## 15. Legacy source archive
 
-From the repository root, run:
+The verified Phase 1 build uses the [wheel and clean checkout](docs/phase1/ARCHITECTURE.md#install-build-and-start). Release archive review, including excluding local reference documents and private workspace folders, belongs to Phase 8. For historical archive reproduction, run the legacy script in a clean checkout:
 
 ```powershell
 python .\scripts\build_source_zip.py

@@ -1,0 +1,8 @@
+PASS  21 audit events written (authority, registry, tools, evidence, checkpoint)
+PASS  CLI verifies ledger, checkpoints and evidence in a new process (exit 0)
+PASS  tampered ledger detected (exit 1, HASH_MISMATCH)
+PASS  corrupted evidence object detected (exit 1)
+PASS  missing trust store reported as INCOMPLETE (exit 2), not success
+PASS  bundle BUNDLE-INV-001 stored with 5 items
+
+ALL P2 CHECKS PASSED

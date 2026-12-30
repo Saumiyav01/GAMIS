@@ -1,0 +1,14 @@
+PASS  canonical JSON is key-order independent
+PASS  mission grant signature verifies
+PASS  authority signs a valid assignment; verifier accepts it
+PASS  modified assignment is rejected
+PASS  READ assignment requesting an ACTION operation is rejected
+PASS  assignment signature is not valid for a grant (domain separation)
+PASS  gateway key cannot sign assignments
+PASS  signed registry verifies
+PASS  registry tampering is detected
+PASS  P0 tool double call produces a verifiable signed receipt
+PASS  development key store persists keys outside the repo
+PASS  development key store refuses a production environment
+
+ALL P1 CHECKS PASSED
