@@ -1,20 +1,26 @@
 from __future__ import annotations
 
+import asyncio
 import threading
 import os
+import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from gamis.llm.provider import LLMConfiguration, LLMError, create_provider
 from gamis.runtime import ROLE_TO_WORKER, WORKER_NAMES, LocalRuntime
 
+from .casework import CasePlan, Casework, after_report, prepare
 from .schemas import (AgentListResponse, GatewayActivity, JobStatus, LedgerResponse, MissionAccepted,
                       MissionDetail, MissionListResponse, MissionSubmission, ModelCatalog, OperationResponse,
                       ReceiptListResponse, ReportResponse, TaskListResponse)
+from .streaming import MissionStream, sse
 
 
 @dataclass
@@ -24,6 +30,16 @@ class MissionJob:
     status: str
     future: Future[Any] | None = None
     error: str | None = None
+    case: CasePlan | None = None
+    casework: Casework | None = None
+
+    @property
+    def case_id(self) -> str | None:
+        return self.case.spec.case_id if self.case else None
+
+    @property
+    def action_policy(self) -> str | None:
+        return self.case.action_policy if self.case else None
 
 
 class APIContext:
@@ -36,10 +52,10 @@ class APIContext:
         self._closed = False
 
     def submit(self, grant: Any, objective: str, host: str, indicator: str,
-               configuration: LLMConfiguration, provider: Any) -> MissionJob:
+               configuration: LLMConfiguration, provider: Any, case: CasePlan | None = None) -> MissionJob:
         if not self._job_slots.acquire(blocking=False):
             raise RuntimeError("mission submission queue is full; retry after active work finishes")
-        job = MissionJob(grant.mission_id, configuration.provider, "QUEUED")
+        job = MissionJob(grant.mission_id, configuration.provider, "QUEUED", case=case)
 
         def run() -> Any:
             try:
@@ -48,6 +64,14 @@ class APIContext:
                 report = self.runtime.execute_grant(
                     grant, objective, host=host, indicator=indicator,
                     configuration=configuration, provider_instance=provider)
+                if case is not None:
+                    # Gate and act before the job is final, so the stream's `complete` event includes the outcome.
+                    try:
+                        job.casework = after_report(self.runtime, report, case)
+                    except Exception as exc:  # the investigation itself succeeded; report the casework failure
+                        job.casework = Casework(gating={"claim": None, "k": 0, "eligible": False, "families": [],
+                                                        "deficits": ["casework_failed"], "contradictions": []},
+                                                error=f"{type(exc).__name__}: {exc}"[:500])
                 with self.lock:
                     job.status = report.status.upper()
                 return report
@@ -344,10 +368,12 @@ def create_mission(payload: MissionSubmission, request: Request):
     ctx = context(request)
     configuration, provider = _configuration(ctx, payload)
     try:
-        grant = ctx.runtime.create_grant(payload.objective, "web-01", "203.0.113.50")
+        case = prepare(ctx.runtime, payload.case_id, payload.action_policy)
+        host, indicator = case.spec.host, case.spec.indicator
+        grant = ctx.runtime.create_grant(payload.objective, host, indicator, case.sources_by_role)
         ctx.runtime.mission_store.create(grant, payload.objective, ctx.runtime.clock())
         ctx.runtime.mission_store.save_execution_config(grant.mission_id, asdict(configuration))
-        job = ctx.submit(grant, payload.objective, "web-01", "203.0.113.50", configuration, provider)
+        job = ctx.submit(grant, payload.objective, host, indicator, configuration, provider, case)
     except (RuntimeError, ValueError) as exc:
         if "grant" in locals():
             ctx.runtime.mission_store.fail(grant.mission_id, ctx.runtime.clock(),
@@ -370,7 +396,47 @@ def create_mission(payload: MissionSubmission, request: Request):
     }
     return MissionAccepted(mission_id=grant.mission_id, grant_id=grant.grant_id, status=job.status,
                            provider=configuration.provider, models=models_used,
-                           accepted_at=ctx.runtime.clock().isoformat())
+                           accepted_at=ctx.runtime.clock().isoformat(), case_id=payload.case_id,
+                           action_policy=payload.action_policy, stream_url=f"/api/missions/{grant.mission_id}/stream")
+
+
+STREAM_MAX_SECONDS = 15 * 60
+STREAM_HEARTBEAT_SECONDS = 15.0
+
+
+@router.get("/api/missions/{mission_id}/stream")
+async def stream_mission(mission_id: str, request: Request,
+                         poll: float = Query(default=0.25, ge=0.05, le=5.0)):
+    """Server-Sent Events: grant_issued, step, tool_call, fault, action, then complete. Replays finished missions."""
+    ctx = context(request)
+    await run_in_threadpool(_mission, ctx, mission_id)          # 404 before the stream opens
+    stream = MissionStream(ctx, mission_id)
+
+    async def frames():
+        started = last_beat = time.monotonic()
+        try:
+            while not stream.done:
+                if await request.is_disconnected():
+                    return                                       # client left: stop polling, hold nothing open
+                for event in await run_in_threadpool(stream.poll):
+                    yield sse(event)
+                    last_beat = time.monotonic()
+                if stream.done:
+                    return
+                now = time.monotonic()
+                if now - started > STREAM_MAX_SECONDS:
+                    yield sse({"id": 0, "event": "timeout", "data": {"mission_id": mission_id,
+                                                                    "message": "stream time limit reached"}})
+                    return
+                if now - last_beat > STREAM_HEARTBEAT_SECONDS:
+                    yield ": keepalive\n\n"
+                    last_beat = now
+                await asyncio.sleep(poll)
+        except asyncio.CancelledError:                           # server shutdown or abrupt disconnect
+            return
+
+    return StreamingResponse(frames(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.get("/api/missions/{mission_id}", response_model=MissionDetail)

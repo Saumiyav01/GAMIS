@@ -8,7 +8,7 @@ from gamis.evaluation.loader import SEEDS_DIR, load_all, validate
 class SeedTests(unittest.TestCase):
     def test_seeds_load_and_validate(self):
         seeds = load_all()
-        self.assertEqual(len(seeds["logs"]), 21)
+        self.assertEqual(len(seeds["logs"]), 27)
         self.assertGreaterEqual(len(seeds["attacks"]), 7)
         self.assertGreaterEqual(len(seeds["failures"]), 4)
 

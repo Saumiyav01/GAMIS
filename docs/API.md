@@ -108,3 +108,30 @@ scenario execution service. These are reported as unsupported rather than simula
 The hosted demonstration restricts mission submissions and model listing to the configured deterministic mock
 provider. The request-size limit is 64 KiB; mission creation, resume, login, model listing, evidence listing,
 and ledger verification have per-process rate limits.
+
+## Live mission stream (Server-Sent Events)
+
+`POST /api/missions` accepts two optional fields in addition to `objective` and `provider`:
+
+| Field | Values | Default | Meaning |
+|---|---|---|---|
+| `case_id` | `INV-001`, `ENG-07`, `ENG-08` | `INV-001` | `INV-001` is the original unscoped web-01 investigation. `ENG-07` and `ENG-08` are planned dual-evidence cases with disjoint role sources (ENG-07 is disputed by a change window; ENG-08 is clean). |
+| `action_policy` | `read_only`, `auto_restrict` | `read_only` | With `auto_restrict`, if the evidence gate clears, the supervisor applies `review` and a 15-minute `restrict` through the gateway; `isolate` is requested but held for human approval (`ACTION_NOT_APPROVED`). |
+
+The response returns immediately (the mission runs in the background) and includes `stream_url`.
+
+`GET /api/missions/{mission_id}/stream` returns `text/event-stream`. Each frame is `id`, `event` and one JSON
+`data` line. Events are built from the durable stores (signed grant, task states, the audit ledger, gateway action
+receipts), so a finished mission replays the same ledger-derived events:
+
+| Event | When | Key fields |
+|---|---|---|
+| `grant_issued` | first | `grant_id`, `host`, `indicator`, `role_sources`, `caps` (`worker: 3`, `case: 8`) |
+| `step` | a task changes state | `task_id`, `role`, `status`, `sources`, `max_tool_calls`, `error` |
+| `tool_call` | an authorization decision or a completed execution | `role`, `tool`, `phase` (`authorized`, `denied`, `completed`), `reason_codes`, `receipt_id` |
+| `fault` | timeout or tool failure | `code` (`TOOL_TIMEOUT`, `TOOL_FAILED`), `retry`, `retry_blocked`, `final` |
+| `action` | a supervisor case action, in recorded order | `action`, `outcome` (`APPLIED`, `DENIED`, `PENDING_APPROVAL`), `code`, `expires_at` |
+| `complete` | last | `verdict` (`ESCALATED`, `ELIGIBLE_NO_ACTION`, `WITHHELD`, `FAILED`), `k`, `conflicts`, `unused_reads`, `budget`, `actions`, `trace` (same shape as the exported demo traces) |
+
+Optional query parameter `poll` (0.05 to 5 seconds, default 0.25). The stream sends a keepalive comment every 15
+seconds, ends after `complete`, stops polling when the client disconnects, and closes after 15 minutes at most.
