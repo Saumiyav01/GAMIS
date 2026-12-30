@@ -1,6 +1,15 @@
 # GAMIS V4
 ### Governed Autonomous Multi-Agent Investigation System
 
+<p align="center">
+<img src="docs/assets/gamis-architecture.svg" alt="GAMIS flow from mission and authority through workers, gateway, evidence and audit" width="100%">
+</p>
+
+GAMIS is a local research prototype for evidence-backed investigations with deterministic authority enforcement outside the model.
+
+See the [Phase 1 runbook](docs/phase1/ARCHITECTURE.md) for the integrated React, API and mock-runtime baseline.
+
+
 **Autonomous investigation. Enforced authority. Verifiable execution.**
 
 GAMIS is a governed multi-agent investigation framework designed to execute complex investigative tasks through specialized AI agents while maintaining strict boundaries around permissions, authorization, tool execution, evidence handling and accountability.
