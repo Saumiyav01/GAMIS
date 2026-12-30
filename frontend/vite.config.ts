@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-export default defineConfig({ plugins: [react()] });
+// Relative base so the built site works from any path (Vercel root or a GitHub Pages project subpath).
+export default defineConfig({ base: "./", plugins: [react()] });
