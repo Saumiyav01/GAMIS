@@ -2,7 +2,7 @@
 
 ## GAMIS software MVP | Build plan and verification report
 
-Created 30 December 2026 · Current phase 2 · Build status IN PROGRESS · Release BLOCKED
+Created 30 December 2026 · Current phase 2 · Build status VERIFIED · Phase 3 PLANNED · Release BLOCKED
 
 This file is the single ongoing software build record. Update it in place after each work session. Keep previous attempts, including failures. The existing docs/WORK_STATUS.md is historical background. Preserve it. Hardware, robotics, eBPF and TPM are deferred.
 
@@ -23,8 +23,8 @@ The inspected checkout was at 535d244, one commit ahead and thirteen behind fetc
 | Phase | Workstream | State | Tested revision | Tests / cross-check | Reviewer / date |
 |---|---|---|---|---|---|
 | 1 | Repository and integration baseline | VERIFIED | 2d39a17 | 607 passed / clean Chrome, SQLite and wheel cross-check | Codex · 2026-12-30 |
-| 2 | Evidence intelligence | IN PROGRESS | af8b472 baseline | Baseline 607 passed · final cross-check pending | Codex · 2026-12-31 |
-| 3 | Live AI integration | LOCKED | — | Pending / Pending | — |
+| 2 | Evidence intelligence | VERIFIED | 75d1ba8 | 625 passed · clean Chrome, SQLite and audit cross-check | Codex · 2026-12-31 |
+| 3 | Live AI integration | PLANNED | — | Pending / Pending | — |
 | 4 | Authorization and software containment | LOCKED | — | Pending / Pending | — |
 | 5 | Real data ingestion | LOCKED | — | Pending / Pending | — |
 | 6 | Dashboard and reporting | LOCKED | — | Pending / Pending | — |
@@ -126,9 +126,9 @@ Duplicate this entry for each attempt and keep previous entries. Initial status 
 
 ### Planned changes
 
-- [ ] Integrate local historical witness validation with the existing family-count gate. Bind case, mission, collector, record ID, digest, version, capture window and coverage. Preserve unknown origins and opposing findings.
-- [ ] Run source-family and witness-loss simulations without writes. Recalculate from actual reads and remaining gateway quotas. Choose between a new observation, a historical receipt or a partial stop.
-- [ ] Store decision inputs, policy version, query scores and reasons. Recheck evidence revision and permission in the same local transaction as the case effect and receipt.
+- [x] Integrate local historical witness validation with the existing family-count gate. Bind case, mission, collector, record ID, digest, version, capture window and coverage. Preserve unknown origins and opposing findings.
+- [x] Run source-family and witness-loss simulations without writes. Recalculate from actual reads and remaining gateway quotas. Choose between a new observation, a historical receipt or a partial stop.
+- [x] Store decision inputs, policy version, query scores and reasons. Recheck evidence revision and permission in the same local transaction as the case effect and receipt.
 
 **Planned algorithms and techniques** — Provenance graph traversal, set deduplication, leave-one-family-out sensitivity, deterministic query ranking by blocking conditions addressed per cost, stable tie-breaks and optimistic concurrency.
 
@@ -136,10 +136,10 @@ Duplicate this entry for each attempt and keep previous entries. Initial status 
 
 ### Verification gate
 
-- [ ] **Functional tests** — Test copied records, independent corroboration, missing or mismatched receipts, conflicting findings, one remaining read and zero remaining reads.
-- [ ] **Independent cross-check** — Use hand-labeled cases outside the planner. Compare selected query and decision with expected outcomes. Change the evidence after evaluation but before commit and inspect the database for any stale effect.
-- [ ] **Regression** — Run the common suite and all applicable prior checks on the same revision.
-- [ ] **Exit criteria** — Copies count once, a receipt adds no incident source, disputes remain visible, no excess call occurs and stale evidence cannot authorize a write.
+- [x] **Functional tests** — Test copied records, independent corroboration, missing or mismatched receipts, conflicting findings, one remaining read and zero remaining reads.
+- [x] **Independent cross-check** — Use hand-labeled cases outside the planner. Compare selected query and decision with expected outcomes. Change the evidence after evaluation but before commit and inspect the database for any stale effect.
+- [x] **Regression** — Run the common suite and all applicable prior checks on the same revision.
+- [x] **Exit criteria** — Copies count once, a receipt adds no incident source, disputes remain visible, no excess call occurs and stale evidence cannot authorize a write.
 
 ### Phase 2 implementation and verification log
 
@@ -164,6 +164,14 @@ Duplicate this entry for each attempt and keep previous entries. Initial status 
 - Reproduced all 607 Phase 1 tests on the starting revision. Recorded the existing report as Markdown with SHA-256 `62dd20d3909eecec009cf4fab777c2f79a8afb495e7446dc0c3a8292043f9ca3` and retained the original bytes.
 - The canonical engineering report is `docs/phase1/COMPLETION_REPORT.md`. Its linked Phase 1 architecture, decisions, references, threat model, and validation files retain their historical content.
 - Phase 2 implements receipted historical acquisition checks, one bounded follow-up, persisted decision inputs, and a transactional evidence and case-version fence. Integrated validation and report closure are in progress.
+
+### 2026-12-31 verification and gate decision
+
+- Clean source `75d1ba8` passed 625 tests, including the prior 607, with zero failures and skips and 87% combined coverage. Both standalone verifiers, both builds, the six synthetic scenarios, and the Phase 1 state upgrade check passed.
+- The independent browser and SQL check confirmed four receipted inputs, two audited decisions and one reversible review effect. The security test with a newer input committed before the write recovered no effect. The responder-quota test performed no additional read.
+- The first full integration run failed the sorted fixture format check, and the clean frontend’s offline cache initially lacked Vite. The updated fixture and a lockfile install with a dedicated cache passed on the verified source. The Phase 1 state upgrade check passed after the current runtime initialized the additive schema; the read-only verifier had accurately reported incomplete before initialization.
+- See the [consolidated report](docs/phase1/COMPLETION_REPORT.md) and its machine-readable evidence. The first 3,674 report bytes and all previously linked Phase 1 documents were verified against `af8b472`. No separate Phase 2 report was created.
+- Codex marked Phase 2 verified for the local synthetic MVP and opened Phase 3. The overall release remains blocked on later gates.
 
 ## Phase 3 — Live AI integration
 

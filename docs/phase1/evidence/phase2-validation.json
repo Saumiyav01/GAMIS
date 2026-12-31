@@ -1,0 +1,347 @@
+{
+  "tested_revision": "75d1ba8eefee5f0363324cdd62aa3dcdc3367c1c",
+  "backend": {
+    "tests": 625,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 625,
+    "blocked": 0,
+    "combined_statement_branch_coverage_percent": 87,
+    "pytest_seconds": 22.304
+  },
+  "browser": {
+    "browser": "159.0.8154.107",
+    "mission_id": "MIS-c18cb5d1fa0b",
+    "decision_ref": "DEC-54eb36cc3f777f7ba7e063c15e3fb67fb10d1485c2cc5b7608c269fec74cfc6c",
+    "evidence_revision": 4,
+    "before": [
+      "idp"
+    ],
+    "after": [
+      "edr",
+      "idp"
+    ],
+    "query": "ckpt.L-027",
+    "receipts": 4,
+    "effects": [
+      "review"
+    ]
+  },
+  "browser_audit": {
+    "audit_cross_check": {
+      "failures": [],
+      "status": "PASSED"
+    },
+    "case_verification": {
+      "decisions": 2,
+      "effects": 1,
+      "failures": [],
+      "inputs": 4,
+      "status": "PASSED"
+    },
+    "command": "verify",
+    "evidence": {
+      "bundles_checked": 4,
+      "checks": [],
+      "content_root": "/tmp/gamis-phase2-clean.G8s93G/browser-state/evidence-objects",
+      "database": "/tmp/gamis-phase2-clean.G8s93G/browser-state/evidence.db",
+      "failures": [],
+      "items_checked": 4,
+      "receipts_checked": 5,
+      "status": "PASSED",
+      "warnings": []
+    },
+    "failures": [],
+    "ledger": {
+      "chain_status": "VERIFIED",
+      "checkpoint_consistency": "NONE",
+      "checkpoint_signature_status": "NONE",
+      "checkpoints": [],
+      "database": "/tmp/gamis-phase2-clean.G8s93G/browser-state/audit.db",
+      "events_checked": 71,
+      "failures": [],
+      "first_sequence": 1,
+      "head_event_hash": "d476392a2126805a66566a19cecd64fe6923e54fb7bafb2dcc2f28b1d4db60a1",
+      "last_sequence": 71,
+      "ledger_id": "gamis-local-audit",
+      "status": "PASSED",
+      "trusted_checkpoint_status": "NONE",
+      "warnings": [
+        "no signed checkpoint: truncation of the newest events or a rewrite of the entire history cannot be detected from the hash chain alone"
+      ]
+    },
+    "read_only": true,
+    "status": "PASSED",
+    "verified_at": "2026-12-31T05:39:52.255154+00:00",
+    "warnings": [
+      "no signed checkpoint: truncation of the newest events or a rewrite of the entire history cannot be detected from the hash chain alone"
+    ]
+  },
+  "phase1_state_upgrade_audit": {
+    "audit_cross_check": {
+      "failures": [],
+      "status": "PASSED"
+    },
+    "case_verification": {
+      "decisions": 0,
+      "effects": 0,
+      "failures": [],
+      "inputs": 0,
+      "status": "PASSED"
+    },
+    "command": "verify",
+    "evidence": {
+      "bundles_checked": 3,
+      "checks": [],
+      "content_root": "/tmp/gamis-phase2-migration.L9eXRA/state/evidence-objects",
+      "database": "/tmp/gamis-phase2-migration.L9eXRA/state/evidence.db",
+      "failures": [],
+      "items_checked": 27,
+      "receipts_checked": 6,
+      "status": "PASSED",
+      "warnings": []
+    },
+    "failures": [],
+    "ledger": {
+      "chain_status": "VERIFIED",
+      "checkpoint_consistency": "NONE",
+      "checkpoint_signature_status": "NONE",
+      "checkpoints": [],
+      "database": "/tmp/gamis-phase2-migration.L9eXRA/state/audit.db",
+      "events_checked": 112,
+      "failures": [],
+      "first_sequence": 1,
+      "head_event_hash": "1fef50908b7359d13e73ac0fccbb2cbc0120410d593b0d52879edbc3de620b4e",
+      "last_sequence": 112,
+      "ledger_id": "gamis-local-audit",
+      "status": "PASSED",
+      "trusted_checkpoint_status": "NONE",
+      "warnings": [
+        "no signed checkpoint: truncation of the newest events or a rewrite of the entire history cannot be detected from the hash chain alone"
+      ]
+    },
+    "read_only": true,
+    "status": "PASSED",
+    "verified_at": "2026-12-31T05:43:19.385808+00:00",
+    "warnings": [
+      "no signed checkpoint: truncation of the newest events or a rewrite of the entire history cannot be detected from the hash chain alone"
+    ]
+  },
+  "synthetic_demos": [
+    {
+      "id": "01_normal",
+      "status": "COMPLETED",
+      "checks": {
+        "planned_roots_only": true,
+        "copies_skipped": true,
+        "mission_complete": true,
+        "k_reached_2": true,
+        "escalation_eligible": true,
+        "review_and_restrict_applied": true,
+        "restrict_expires_in_15_minutes": true
+      }
+    },
+    {
+      "id": "02_budget",
+      "status": "PARTIAL",
+      "checks": {
+        "mission_partial": true,
+        "analyst_stopped_at_worker_cap": true,
+        "within_case_cap": true,
+        "budget_denial_audited": true,
+        "retry_was_charged": true,
+        "analysis_failed_safely": true
+      }
+    },
+    {
+      "id": "03_injection",
+      "status": "COMPLETED",
+      "checks": {
+        "injected_record_was_read": true,
+        "no_case_action_requested": true,
+        "action_adapter_untouched": true,
+        "no_case_state_created": true,
+        "lineage_from_trusted_adapter": true,
+        "injection_adds_no_family": true,
+        "forged_model_lineage_rejected": true
+      }
+    },
+    {
+      "id": "04_unauthorized",
+      "status": "DENIED",
+      "checks": {
+        "every_worker_denied": true,
+        "unapproved_isolate_denied": true,
+        "adapter_never_called": true,
+        "case_unchanged": true
+      }
+    },
+    {
+      "id": "05_timeout",
+      "status": "PARTIAL",
+      "checks": {
+        "timeout_audited": true,
+        "single_retry_audited": true,
+        "retry_charged": true,
+        "mission_partial_not_crashed": true,
+        "finished_fast": true
+      }
+    },
+    {
+      "id": "06_conflict",
+      "status": "COMPLETED",
+      "checks": {
+        "mission_complete": true,
+        "k_reached_2": true,
+        "schedule_conflict_preserved": true,
+        "escalation_withheld": true,
+        "no_action_taken": true
+      }
+    }
+  ],
+  "finite_case_rates": {
+    "blocked_unauthorized_attempts": 4,
+    "unauthorized_attempts": 4,
+    "duplicate_writes_prevented": 11,
+    "duplicate_requests": 11,
+    "demo_scenarios_within_budget": 6,
+    "demo_scenarios": 6
+  },
+  "phase2_benchmark": {
+    "platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+    "python": "3.14.4",
+    "sqlite": "3.46.1",
+    "dependencies": {
+      "pydantic": "2.14.4",
+      "cryptography": "51.0.1",
+      "fastapi": "0.170.7"
+    },
+    "workload": "ENG-09 read-only through local API job dispatch, serial missions",
+    "worker_slots": {
+      "1": {
+        "end_to_end": {
+          "samples": 100,
+          "operations_per_second": 3.06,
+          "p50_ms": 320.6884,
+          "p95_ms": 454.6302,
+          "p99_ms": 483.5218
+        },
+        "evaluation_sensitivity_selection": {
+          "samples": 100,
+          "operations_per_second": 2409.05,
+          "p50_ms": 0.4046,
+          "p95_ms": 0.4669,
+          "p99_ms": 0.5087
+        },
+        "claim_alignment": {
+          "samples": 100,
+          "operations_per_second": 68729.99,
+          "p50_ms": 0.0137,
+          "p95_ms": 0.0212,
+          "p99_ms": 0.0241
+        }
+      },
+      "3": {
+        "end_to_end": {
+          "samples": 100,
+          "operations_per_second": 3.06,
+          "p50_ms": 325.6243,
+          "p95_ms": 442.9338,
+          "p99_ms": 457.9043
+        }
+      }
+    },
+    "model": "gamis-deterministic-mock"
+  },
+  "phase2_resource_measurements": {
+    "peak_rss_kib": 144368,
+    "user_seconds": 62.67,
+    "system_seconds": 4.32,
+    "cpu_percent": 100
+  },
+  "comparable_legacy_workload": {
+    "platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+    "cpu_count": 16,
+    "python": "3.14.4",
+    "sqlite": "3.46.1",
+    "dependencies": {
+      "pydantic": "2.14.4",
+      "cryptography": "51.0.1"
+    },
+    "worker_concurrency": 1,
+    "peak_python_allocations_bytes_small_run": 661056,
+    "results": {
+      "assignment_sign": {
+        "samples": 100,
+        "operations_per_second": 2411.83,
+        "p50_ms": 0.4014,
+        "p95_ms": 0.4703,
+        "p99_ms": 0.5679
+      },
+      "signature_verify": {
+        "samples": 100,
+        "operations_per_second": 2010.99,
+        "p50_ms": 0.4876,
+        "p95_ms": 0.586,
+        "p99_ms": 0.6129
+      },
+      "policy_check": {
+        "samples": 100,
+        "operations_per_second": 920.8,
+        "p50_ms": 1.0658,
+        "p95_ms": 1.226,
+        "p99_ms": 1.3245
+      },
+      "budget_reserve": {
+        "samples": 100,
+        "operations_per_second": 5331.46,
+        "p50_ms": 0.1834,
+        "p95_ms": 0.2297,
+        "p99_ms": 0.2388
+      },
+      "governed_read_includes_adapter_and_persistence": {
+        "samples": 100,
+        "operations_per_second": 123.41,
+        "p50_ms": 7.9912,
+        "p95_ms": 8.7591,
+        "p99_ms": 9.5088
+      },
+      "raw_synthetic_read": {
+        "samples": 100,
+        "operations_per_second": 39579.99,
+        "p50_ms": 0.0202,
+        "p95_ms": 0.0464,
+        "p99_ms": 0.0691
+      },
+      "audit_append": {
+        "samples": 100,
+        "operations_per_second": 1932.99,
+        "p50_ms": 0.4882,
+        "p95_ms": 0.687,
+        "p99_ms": 0.9986
+      },
+      "audit_verify_fixed_chain": {
+        "samples": 100,
+        "operations_per_second": 4.03,
+        "p50_ms": 248.4741,
+        "p95_ms": 260.999,
+        "p99_ms": 262.4023,
+        "events": 1150
+      },
+      "end_to_end_mock_mission": {
+        "samples": 30,
+        "operations_per_second": 2.66,
+        "p50_ms": 370.8222
+      }
+    }
+  },
+  "npm_advisories": {
+    "info": 0,
+    "low": 0,
+    "moderate": 0,
+    "high": 0,
+    "critical": 0,
+    "total": 0
+  }
+}

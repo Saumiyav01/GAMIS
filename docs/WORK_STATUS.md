@@ -19,3 +19,7 @@ Append a dated entry after each GAMIS work request. Record what changed, what wa
 ## 2026-12-30 — Phase 1 integration and verification
 
 Integrated the reviewed upstream main, trace viewer and Live Run with the local ancestry and evidence trial. Hardened default policy, exact local approval, case quotas, retry authority and adapter output handling. Built the backend and React app, passed 607 tests and both verifiers, and reproduced a complete mission in Chrome with independent SQLite read-back from the clean clone of 2d39a17. See the [Phase 1 completion report](phase1/COMPLETION_REPORT.md).
+
+## 2026-12-31 — Governed evidence intelligence
+
+Integrated the historical capture and independent-source paths with the existing signed worker and gateway flow. Stored and audited versioned decisions, fenced the reversible local effect against newer evidence, and independently verified the clean Chrome mission, 625 tests and the existing six demonstrations. The [consolidated engineering report](phase1/COMPLETION_REPORT.md) appends the implementation, integration and assessment.
