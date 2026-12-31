@@ -19,7 +19,8 @@ class EvidenceIntelligence:
         self._evidence = evidence_store
 
     def analyze(self, mission_id: str, reports: tuple[WorkerReport, ...],
-                final_claims: tuple[LLMClaim, ...] = ()) -> EvidenceIntelligenceReport:
+                final_claims: tuple[LLMClaim, ...] = (), *,
+                model_interpretations: bool = False) -> EvidenceIntelligenceReport:
         items: dict[str, EvidenceItem] = {}
         bundles = []
         receipt_ids: set[str] = set()
@@ -146,6 +147,12 @@ class EvidenceIntelligence:
         all_receipt_ids = tuple(sorted(receipt_ids))
         require_unique(all_evidence_ids, "mission evidence ID")
         require_unique(all_receipt_ids, "mission receipt ID")
+        limitations = ("Evidence strength is deterministic and separate from model confidence.",
+                       "Contradictions are retained; this layer does not resolve them.")
+        if model_interpretations:
+            claim_assessments = [claim.model_copy(update={"verification_status": VerificationStatus.UNVERIFIED})
+                                 for claim in claim_assessments]
+            limitations += ("Live claims are model interpretations. Receipt and citation checks do not establish entailment.",)
         return EvidenceIntelligenceReport(
             evidence_count=len(all_evidence_ids), receipt_ids=all_receipt_ids,
             evidence_correlations=tuple(correlations), contradictions=tuple(contradictions),
@@ -153,8 +160,7 @@ class EvidenceIntelligence:
             claim_alignments=tuple(alignments),
             supporting_evidence_ids=tuple(sorted(supporting)),
             contradicting_evidence_ids=tuple(sorted(contradicting)),
-            limitations=("Evidence strength is deterministic and separate from model confidence.",
-                         "Contradictions are retained; this layer does not resolve them."),
+            limitations=limitations,
         )
 
     def _correlate(self, items) -> list[EvidenceCorrelation]:

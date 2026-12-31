@@ -11,7 +11,8 @@ from gamis.agents.models import (InvestigationReport, LLMClaim, LLMFinalAssessme
 from gamis.authority.service import AssignmentProposalPort
 from gamis.gateway import ActionResult, worker_signature
 from gamis.llm.provider import LLMProvider
-from gamis.llm.scoped import MissionInference, claim_format_example, resolve_claim, resolve_evidence
+from gamis.llm.scoped import (OBSERVATION_GUIDANCE, MissionInference, claim_format_example,
+                              resolve_claim, resolve_evidence)
 from gamis.schemas.assignment import AgentAssignment
 from gamis.schemas.common import PermissionClass, Principal, PrincipalType
 from gamis.schemas.mission import MissionGrant
@@ -186,6 +187,8 @@ class Supervisor:
             return resolve_evidence(output, references, "Supervisor")
 
         if self._inference is not None:
+            prompt += OBSERVATION_GUIDANCE + (" When summaries differ, check the original cited records. "
+                "Place the cautious interpretation in conclusion. Keep the statement strictly observational.")
             prompt += claim_format_example(next(iter(references)), executive_summary="Summarize the workers' findings.",
                                            conclusion="State what remains uncertain.")
             live = self._inference.generate(prompt, LiveFinalAssessment, model=self._model,

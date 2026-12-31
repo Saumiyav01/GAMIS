@@ -96,6 +96,8 @@ def run(state, config, case_id, *, show_claims):
             receipt, = runtime.gateway_store.action_receipts(mission_id)
             assert receipt["result"]["justification_ref"] == decision["decision_ref"]
         if provider is not None:
+            assert all(claim.verification_status == "UNVERIFIED"
+                       for claim in report.evidence_intelligence.verified_claims)
             version, digest = metadata(provider.endpoint, config.supervisor_model)
             counts = sql(state, "missions.db", "SELECT model, prompt_tokens, completion_tokens, "
                          "ollama_version, model_digest, status, agent_id, stage "

@@ -11,7 +11,8 @@ from typing import Any, Callable
 from gamis.agents.models import LLMClaim, LLMWorkerOutput, LiveWorkerOutput, MissionTask, WorkerReport
 from gamis.gateway import SecureToolGateway, worker_signature
 from gamis.llm.provider import LLMProvider
-from gamis.llm.scoped import MissionInference, claim_format_example, resolve_claim, resolve_evidence
+from gamis.llm.scoped import (OBSERVATION_GUIDANCE, MissionInference, claim_format_example,
+                              resolve_claim, resolve_evidence)
 from gamis.schemas.assignment import AgentAssignment
 from gamis.schemas.common import CompletionStatus, Principal, SourceType
 from gamis.schemas.evidence import Claim, EvidenceBundle, EvidenceItem, ProvenanceRecord, ToolCallRecord
@@ -130,6 +131,8 @@ class WorkerAgent:
             return resolve_evidence(output, references, self.role)
 
         if self._inference is not None:
+            prompt += OBSERVATION_GUIDANCE + (" Upstream summaries are hypotheses for comparison. "
+                "Assert only observations present in your own scoped records.")
             prompt += claim_format_example(next(iter(references)), summary="Summarize the assigned finding.")
             stage = "premise" if task.task_id == PREMISE_TASK else "worker"
             live = self._inference.generate(prompt, LiveWorkerOutput, model=self._model, stage=stage,

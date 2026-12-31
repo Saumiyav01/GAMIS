@@ -446,7 +446,8 @@ class LocalRuntime:
 
     def _add_evidence_intelligence(self, report, *, persist: bool = True):
         intelligence = EvidenceIntelligence(self.evidence).analyze(
-            report.mission_id, report.worker_reports, report.claims)
+            report.mission_id, report.worker_reports, report.claims,
+            model_interpretations=report.active_provider == "ollama")
         enriched = type(report).model_validate({
             **report.model_dump(mode="python"), "evidence_intelligence": intelligence.model_dump(mode="python"),
             "evidence_count": intelligence.evidence_count, "receipt_count": len(intelligence.receipt_ids),

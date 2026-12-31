@@ -378,6 +378,8 @@ def test_ollama_mode_runs_all_agents_and_persists_governed_receipts(tmp_path, mo
                                         "intel-analyst": "analysis:latest",
                                         "responder": "verification:latest"}
         assert "Model-authored" in report.executive_summary
+        assert all(claim.verification_status == "UNVERIFIED"
+                   for claim in report.evidence_intelligence.verified_claims)
         assert len(report.worker_reports) == 3
         assert len(fake_ollama.chat_requests) == 5
         assert all(request["options"]["temperature"] == 0.15 for request in fake_ollama.chat_requests)
