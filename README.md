@@ -2,8 +2,10 @@
 ### Governed Autonomous Multi-Agent Investigation System
 
 <p align="center">
-<img src="docs/assets/gamis-architecture.svg" alt="GAMIS flow from mission and authority through workers, gateway, evidence and audit" width="100%">
+<img src="docs/assets/gamis-mission-flow.gif" alt="Animated illustration of GAMIS mission flow: mission grant, supervisor, independent authority, workers, tool gateway, evidence gate and report" width="100%">
 </p>
+
+<p align="center"><em>Illustrative governed mission flow (not live execution).</em></p>
 
 GAMIS is a local research prototype for evidence-backed investigations with deterministic authority enforcement outside the model.
 
@@ -17,6 +19,14 @@ GAMIS is a governed multi-agent investigation framework designed to execute comp
 Unlike conventional autonomous agent systems that rely primarily on LLM instructions to control behaviour, GAMIS places governance outside the LLM. Agents can investigate, analyse and verify information, but their execution authority is independently validated by the governance layer.
 
 The objective is to combine autonomous reasoning with enforceable security boundaries and traceable execution.
+
+### System mind map
+
+<p align="center">
+<a href="docs/assets/gamis-mindmap.png"><img src="docs/assets/gamis-mindmap.png" alt="GAMIS mind map with eight branches: mission authority, agent orchestration, secure gateway, evidence intelligence, decision and action, audit and persistence, runtime stack, and validation" width="100%"></a>
+</p>
+
+The map summarizes the software architecture and its validation scope. Hardware-backed eBPF and TPM work remains deferred. See the [build plan](BUILD%20PLAN.md) for verified phases and remaining work.
 
 ---
 
@@ -38,6 +48,10 @@ GAMIS addresses these challenges through an independent governance architecture 
 ## 2. Core Architecture
 
 GAMIS follows a governance-first architecture.
+
+<p align="center">
+<img src="docs/assets/gamis-architecture.svg" alt="GAMIS flow from mission and authority through workers, gateway, evidence and audit" width="100%">
+</p>
 
 ```text
                  MISSION INITIATOR
@@ -430,18 +444,22 @@ Copy and edit `backend\.env.example`. The main settings are:
 | Variable | Default | Purpose |
 |---|---|---|
 | `GAMIS_LLM_PROVIDER` | `ollama` | `ollama` or deterministic `mock` |
-| `OLLAMA_HOST` | `http://localhost:11434` | Local Ollama endpoint |
+| `OLLAMA_HOST` | `http://localhost:11434` | Loopback HTTP(S) Ollama endpoint |
 | `GAMIS_SUPERVISOR_MODEL` | `qwen2.5:7b` | Supervisor model |
 | `GAMIS_WORKER_MODEL` | `qwen2.5:7b` | Default model shared by workers |
 | `GAMIS_RESEARCH_MODEL` | unset | Optional Research Worker model override |
 | `GAMIS_ANALYSIS_MODEL` | unset | Optional Analysis Worker model override |
 | `GAMIS_VERIFICATION_MODEL` | unset | Optional Verification Worker model override |
-| `GAMIS_LLM_TIMEOUT` | `90` | Per-request timeout in seconds |
-| `GAMIS_LLM_RETRIES` | `1` | Bounded network retries |
+| `GAMIS_LLM_CONNECT_TIMEOUT` | `3` | Connection timeout in seconds |
+| `GAMIS_LLM_TIMEOUT` | `90` | Per-request deadline in seconds |
+| `GAMIS_LLM_RETRIES` | `1` | Maximum extra attempts for transient provider errors or invalid structured responses |
 | `GAMIS_LLM_TEMPERATURE` | `0.2` | Ollama generation temperature (0–2) |
-| `GAMIS_LLM_CONTEXT_TOKENS` | `8192` | Ollama context limit |
+| `GAMIS_LLM_CONTEXT_TOKENS` | `8192` | Maximum Ollama context. Remaining signed token budgets can reduce it. |
+| `GAMIS_LLM_MAX_OUTPUT_TOKENS` | `512` | Maximum generated tokens per attempt |
 | `GAMIS_WORKER_CONCURRENCY` | `3` | Maximum scheduled workers (1–32) |
 | `GAMIS_HOME` | `$HOME\.gamis` | Persistent database, evidence, and key location |
+
+For a local Ollama run, start a trusted loopback daemon with `OLLAMA_NO_CLOUD=1` and install the selected local model before submitting a mission. `GET /api/missions/{mission_id}/inference` shows the provider-reported counts, reservations, and status for each attempt. An attempt without complete usage metadata retains its reservation. See the Phase 3 record in [BUILD PLAN.md](BUILD%20PLAN.md) for the tested setup and verification command.
 
 The CLI loads `backend\.env` without overriding already-set process environment variables. No hosted LLM API
 key is used. Ollama access is local HTTP. Models generate task descriptions, evidence-cited findings, and a
