@@ -19,3 +19,4 @@ htmlcov/
 # Local audit ledgers / evidence stores are runtime data, not source
 *.db
 *.db-journal
+*.tsbuildinfo
