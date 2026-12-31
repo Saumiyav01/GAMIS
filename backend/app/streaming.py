@@ -179,9 +179,28 @@ class MissionStream:
         host = traces.scope_value(grant, "host") or ""
         events = load_all()["logs"]
         read_ids = traces.read_record_ids(report)
-        gating = work.gating if work else traces.gate(read_ids, events, subject=f"subject@{host}")
-        actions = work.actions if work else []
-        case_id = case.spec.case_id if case else "INV-001"
+        decision = self.rt.gateway_store.case_decision(self.mission_id)
+        governed_case = traces.scope_value(grant, "case")
+        if work is not None:
+            gating, actions, verdict = work.gating, work.actions, work.verdict
+        elif decision is not None:
+            gating = decision["gating"]
+            actions = [{"action": row["result"]["action"], "outcome": row["outcome"],
+                        "receipt_id": row["receipt_id"], "operation_id": row["operation_id"]}
+                       for row in self.rt.gateway_store.action_receipts(self.mission_id)]
+            verdict = ("ESCALATED" if any(action["outcome"] == "APPLIED" for action in actions)
+                       else "ELIGIBLE_NO_ACTION" if decision["eligible"] else "WITHHELD")
+        elif governed_case:
+            gating = {"claim": None, "eligible": False, "k": 0, "families": [], "contradictions": [],
+                      "deficits": ["case_decision_unavailable"]}
+            actions, verdict = [], "WITHHELD"
+        else:
+            gating = traces.gate(read_ids, events, subject=f"subject@{host}")
+            actions, verdict = [], "ELIGIBLE_NO_ACTION" if gating["eligible"] else "WITHHELD"
+        case_id = case.spec.case_id if case else governed_case or "INV-001"
+        if decision:
+            read_ids = sorted(set(read_ids) | {record["observation_id"] for record in decision["input"]["observations"]}
+                              | {witness["witness_id"] for witness in decision["input"]["appraisals"]})
         bundle = traces.report_bundle(report, gating, plan=case.plan if case else None, actions=actions,
                                       case_state=self.rt.gateway_store.case_state(case_id),
                                       withheld=work.withheld if work else None)
@@ -189,7 +208,6 @@ class MissionStream:
                   "within_worker_cap": all(w["calls"] <= WORKER_TOOL_CALL_CAP for w in usage["per_worker"]
                                            if w["role"] != "supervisor")}
         status = "COMPLETED" if report.status == "complete" else "PARTIAL"
-        verdict = work.verdict if work else ("ELIGIBLE_NO_ACTION" if gating["eligible"] else "WITHHELD")
         trace = traces.build_trace(
             scenario_id="live", title="Live run", guardrail="Live mission through the real gateway",
             status=status, stop_reason=f"mission {mission['status'].lower()}; verdict {verdict.lower()}",
@@ -200,4 +218,7 @@ class MissionStream:
             **data, "verdict": verdict, "eligible": gating["eligible"], "k": gating["k"],
             "conflicts": gating["contradictions"], "unused_reads": bundle["unused_candidate_reads"],
             "actions": actions, "withheld": bundle["final_action_effect"]["withheld"],
-            "casework_error": work.error if work else None, "trace": trace})
+            "casework_error": work.error if work else None,
+            "evidence_decision": ({key: decision[key] for key in (
+                "decision_ref", "case_version", "evidence_revision", "eligible", "before", "after",
+                "read_plan", "read_outcome", "sensitivity")} if decision else None), "trace": trace})

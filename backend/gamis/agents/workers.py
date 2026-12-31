@@ -15,7 +15,7 @@ from gamis.schemas.assignment import AgentAssignment
 from gamis.schemas.common import CompletionStatus, Principal, SourceType
 from gamis.schemas.evidence import Claim, EvidenceBundle, EvidenceItem, ProvenanceRecord, ToolCallRecord
 from gamis.schemas.mission import MissionGrant
-from gamis.schemas.separation import is_source_scoped, permitted_sources
+from gamis.schemas.separation import PREMISE_RESOURCE, is_source_scoped, permitted_sources
 from gamis.schemas.tools import ToolRequest
 from gamis.security.digest import canonical_digest
 from gamis.security.keys import Signer
@@ -59,9 +59,11 @@ class WorkerAgent:
         if cached is not None:
             results, receipts, receipt_ids, evidence_ids, source_record_ids = (list(x) for x in cached)
         else:
-            scoped_sources = permitted_sources(assignment.authorized_scope, self.role)
+            premise_sources = tuple(entry.selector for entry in assignment.authorized_scope
+                                    if entry.resource_type == PREMISE_RESOURCE)
+            scoped_sources = premise_sources or permitted_sources(assignment.authorized_scope, self.role)
             is_followup = task.task_id == "followup-verification-gap"
-            if is_source_scoped(assignment.authorized_scope):
+            if premise_sources or is_source_scoped(assignment.authorized_scope):
                 # Source-separated mode: one search per assigned source, nothing else. The gateway independently
                 # denies any source outside this role's set.
                 for source in scoped_sources:
@@ -183,8 +185,10 @@ class WorkerAgent:
 
     def _call_tool(self, assignment: AgentAssignment, grant: MissionGrant, tool_id: str,
                    operation_id: str, arguments: dict[str, Any]):
+        purpose = any(entry.resource_type == PREMISE_RESOURCE for entry in assignment.authorized_scope)
         request = ToolRequest(
-            request_id=f"REQ-{uuid.uuid4().hex}", mission_id=grant.mission_id,
+            request_id=f"REQ-{grant.mission_id}-phase2-premise" if purpose else f"REQ-{uuid.uuid4().hex}",
+            mission_id=grant.mission_id,
             assignment_id=assignment.assignment_id, worker_id=self.worker_id,
             tool_id=tool_id, operation_id=operation_id, arguments=arguments,
             requested_at=self._clock(), correlation_id=f"CORR-{grant.mission_id}",

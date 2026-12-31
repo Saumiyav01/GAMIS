@@ -18,7 +18,7 @@ class MissionSubmission(APIModel):
     verification_model: Annotated[str, Field(min_length=1, max_length=128)] | None = None
     # INV-001: the original unscoped web-01 investigation. ENG-07 / ENG-08: planned dual-evidence cases with
     # disjoint sources (ENG-07 is disputed by a change window; ENG-08 is clean).
-    case_id: Literal["INV-001", "ENG-07", "ENG-08"] = "INV-001"
+    case_id: Literal["INV-001", "ENG-07", "ENG-08", "ENG-09", "ENG-10"] = "INV-001"
     # read_only: never act. auto_restrict: if the evidence gate clears, the supervisor applies review + a
     # 15-minute restrict through the gateway; isolate is requested but held for human approval.
     action_policy: Literal["read_only", "auto_restrict"] = "read_only"

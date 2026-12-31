@@ -35,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--evidence-db", type=Path, help="evidence store SQLite file")
     v.add_argument("--content-dir", type=Path, help="evidence content-addressed store directory")
     v.add_argument("--trust-store", type=Path, help="public trust store JSON (gamis.trust_store.v1)")
+    v.add_argument("--gateway-db", type=Path, help="cross-check governed case decisions against the audit ledger")
     v.add_argument("--trusted-checkpoint", type=Path, action="append", default=[],
                    help="externally retained checkpoint JSON; may be repeated")
     v.add_argument("--now", type=_parse_time, help="verification time (ISO-8601 with offset); default: now")
@@ -136,7 +137,18 @@ def verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
                         out["warnings"].append("evidence/audit cross-check skipped: ledger chain did not verify")
                 finally:
                     store.close()
-    except sqlite3.Error as exc:
+        if args.gateway_db is not None:
+            if trust_store is None or report.chain_status.value != "VERIFIED":
+                statuses.append("INCOMPLETE")
+                out["warnings"].append("case decision verification requires a trusted verified audit chain")
+            else:
+                from gamis.aggregation.verification import verify_case_history
+
+                case_check = verify_case_history(args.gateway_db, ledger.iter_events(), trust_store, now)
+                out["case_verification"] = case_check
+                statuses.append(case_check["status"])
+                out["failures"] += case_check["failures"]
+    except (sqlite3.Error, StorageError) as exc:
         statuses.append("INCOMPLETE")
         out["failures"].append({"code": "VERIFICATION_INCOMPLETE", "detail": f"database error: {exc}"})
     finally:
@@ -164,6 +176,9 @@ def _human(out: dict[str, Any]) -> str:
                      f"bundles, {ev['receipts_checked']} receipts)")
     if out.get("audit_cross_check"):
         lines.append(f"  evidence/audit     : {out['audit_cross_check']['status']}")
+    if case := out.get("case_verification"):
+        lines.append(f"  case decisions     : {case['status']} ({case['decisions']} decisions, "
+                     f"{case['inputs']} inputs, {case['effects']} effects)")
     for f in out["failures"]:
         where = f.get("sequence_number") or f.get("subject") or ""
         lines.append(f"  FAILURE {f.get('code')} {where}: {f.get('detail', '')}")

@@ -22,8 +22,8 @@ from gamis.schemas.action import ActionGrant, ActionVerb
 from gamis.schemas.assignment import AgentAssignment
 from gamis.schemas.common import ExecutionStatus, MissionState, PermissionClass, Principal, PrincipalType
 from gamis.schemas.mission import MissionGrant
-from gamis.schemas.separation import (CASE_TOOL_CALL_CAP, WORKER_TOOL_CALL_CAP, is_source_scoped,
-                                      permitted_sources)
+from gamis.schemas.separation import (CASE_EVIDENCE_POLICY, CASE_TOOL_CALL_CAP, PREMISE_RESOURCE, PREMISE_TASK,
+                                      WORKER_TOOL_CALL_CAP, is_source_scoped, permitted_sources)
 from gamis.schemas.tools import ToolDefinition, ToolReceipt, ToolRequest
 from gamis.security.canonical import canonicalize
 from gamis.security.digest import canonical_digest
@@ -291,7 +291,24 @@ class GatewayStore:
                 operation_id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, case_id TEXT NOT NULL,
                 arguments_digest TEXT NOT NULL, outcome TEXT NOT NULL, error_code TEXT,
                 receipt_json TEXT NOT NULL, result_json TEXT NOT NULL, created_at TEXT NOT NULL);
-        """ + append_only_triggers("case_effects") + append_only_triggers("action_receipts"))
+            CREATE TABLE IF NOT EXISTS case_missions (
+                mission_id TEXT PRIMARY KEY, case_id TEXT NOT NULL, grant_id TEXT NOT NULL, expires_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS case_effect_authority (
+                mission_id TEXT NOT NULL REFERENCES case_missions(mission_id), verb TEXT NOT NULL,
+                PRIMARY KEY(mission_id, verb));
+            CREATE TABLE IF NOT EXISTS case_inputs (
+                receipt_id TEXT PRIMARY KEY REFERENCES gateway_receipts(receipt_id),
+                case_id TEXT NOT NULL, mission_id TEXT NOT NULL, source TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS case_inputs_by_case ON case_inputs(case_id, mission_id);
+            CREATE TABLE IF NOT EXISTS case_decisions (
+                decision_ref TEXT PRIMARY KEY, mission_id TEXT NOT NULL, case_id TEXT NOT NULL,
+                decision_json TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS case_decisions_by_mission ON case_decisions(mission_id);
+            CREATE TABLE IF NOT EXISTS case_decision_audit (
+                decision_ref TEXT PRIMARY KEY REFERENCES case_decisions(decision_ref), event_hash TEXT NOT NULL);
+        """ + "".join(append_only_triggers(table) for table in
+                      ("case_effects", "action_receipts", "case_missions", "case_effect_authority", "case_inputs", "case_decisions",
+                       "case_decision_audit")))
         self._lock = threading.RLock()
 
     def close(self) -> None:
@@ -341,7 +358,10 @@ class GatewayStore:
                 raise BudgetExceeded("worker assignment tool-call budget exhausted")
             if worker_calls >= WORKER_TOOL_CALL_CAP:
                 raise BudgetExceeded(f"worker hard cap of {WORKER_TOOL_CALL_CAP} tool calls per case exhausted")
-            if max(worker_tool_calls, 0 if tool_calls is None else tool_calls[0]) >= limit:
+            premise = any(entry.resource_type == PREMISE_RESOURCE for entry in assignment.authorized_scope)
+            assignment_tool_calls = 0 if tool_calls is None else tool_calls[0]
+            accounted_calls = assignment_tool_calls if premise else max(worker_tool_calls, assignment_tool_calls)
+            if accounted_calls >= limit:
                 raise BudgetExceeded(f"tool-call budget exhausted for {request.tool_id}")
             self._conn.execute(
                 "INSERT INTO gateway_usage VALUES (?, ?, ?, ?, ?, 1) "
@@ -426,10 +446,16 @@ class GatewayStore:
                 assignment_id=request.assignment_id, worker_id=request.worker_id,
                 state="UNCERTAIN", reason="ACTION outcome is uncertain; redispatch is prohibited.")
 
-    def store_result(self, request: ToolRequest, receipt: ToolReceipt, result: Any) -> None:
+    def store_result(self, request: ToolRequest, receipt: ToolReceipt, result: Any, *, case_id: str | None = None
+                     ) -> None:
         with self._lock, immediate_transaction(self._conn):
-            self._conn.execute("INSERT INTO gateway_receipts VALUES (?, ?, ?, NULL)",
-                               (receipt.receipt_id, request.request_id, receipt.model_dump_json()))
+            capture = case_id is not None and receipt.execution_status is ExecutionStatus.SUCCEEDED
+            self._conn.execute("INSERT INTO gateway_receipts VALUES (?, ?, ?, ?)",
+                               (receipt.receipt_id, request.request_id, receipt.model_dump_json(),
+                                canonicalize(result).decode() if capture else None))
+            if capture:
+                self._conn.execute("INSERT INTO case_inputs VALUES (?, ?, ?, ?)",
+                                   (receipt.receipt_id, case_id, request.mission_id, request.arguments["source"]))
             self._conn.execute("UPDATE gateway_requests SET state='COMPLETED',updated_at=? "
                                "WHERE request_id IN (?, ?) AND state='RESERVED'",
                                (receipt.completed_at.isoformat(), request.request_id,
@@ -442,6 +468,61 @@ class GatewayStore:
         if row is None:
             raise GatewayError(f"unknown receipt {receipt_id}")
         return ToolReceipt.model_validate_json(row[0])
+
+    def register_case_mission(self, grant: MissionGrant, case_id: str) -> None:
+        with self._lock, immediate_transaction(self._conn):
+            self._conn.execute("INSERT INTO case_missions VALUES (?, ?, ?, ?)",
+                               (grant.mission_id, case_id, grant.grant_id, grant.expires_at.isoformat()))
+            self._conn.executemany("INSERT INTO case_effect_authority VALUES (?, ?)",
+                                   ((grant.mission_id, entry.selector) for entry in grant.authorized_scope
+                                    if entry.resource_type == "case-effect"))
+            self._conn.execute("INSERT OR IGNORE INTO cases VALUES (?, 1, ?, ?)",
+                               (case_id, json.dumps(initial_case_state(), sort_keys=True), grant.issued_at.isoformat()))
+
+    def _case_evidence_revision(self, case_id: str) -> int:
+        return self._conn.execute(
+            "SELECT COALESCE(MAX(rowid), 0) FROM case_inputs WHERE case_id=?", (case_id,)).fetchone()[0]
+
+    def case_snapshot(self, case_id: str, mission_id: str) -> tuple[int, int, tuple]:
+        """Read revisions and their incident inputs in one SQLite snapshot."""
+        with self._lock, immediate_transaction(self._conn):
+            case = self._conn.execute("SELECT version FROM cases WHERE case_id=?", (case_id,)).fetchone()
+            if case is None:
+                raise GatewayError("unknown governed evidence case")
+            rows = self._conn.execute(
+                "SELECT source, receipt_json, result_json FROM case_inputs JOIN gateway_receipts USING(receipt_id) "
+                "WHERE case_id=? AND mission_id=? ORDER BY case_inputs.rowid", (case_id, mission_id)).fetchall()
+            return case["version"], self._case_evidence_revision(case_id), tuple(
+                (r["source"], ToolReceipt.model_validate_json(r["receipt_json"]), json.loads(r["result_json"]))
+                for r in rows)
+
+    def record_case_decision(self, decision: dict[str, Any]) -> str:
+        ref = "DEC-" + canonical_digest(decision)
+        with self._lock, immediate_transaction(self._conn):
+            mission = self._conn.execute("SELECT case_id FROM case_missions WHERE mission_id=?",
+                                         (decision["mission_id"],)).fetchone()
+            if mission is None or mission[0] != decision["case_id"]:
+                raise GatewayError("decision falls outside a governed case mission")
+            self._conn.execute("INSERT OR IGNORE INTO case_decisions VALUES (?, ?, ?, ?)",
+                               (ref, decision["mission_id"], decision["case_id"], canonicalize(decision).decode()))
+        return ref
+
+    def case_decision(self, mission_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT decision_ref,decision_json FROM case_decisions "
+                                     "JOIN case_decision_audit USING(decision_ref) WHERE mission_id=? "
+                                     "ORDER BY case_decisions.rowid DESC LIMIT 1", (mission_id,)).fetchone()
+        if row is None:
+            return None
+        decision = json.loads(row["decision_json"])
+        if row["decision_ref"] != "DEC-" + canonical_digest(decision):
+            raise GatewayError("stored evidence decision failed its digest check")
+        return {"decision_ref": row["decision_ref"], **decision}
+
+    def confirm_case_decision_audit(self, decision_ref: str, event_hash: str) -> None:
+        with self._lock, immediate_transaction(self._conn):
+            self._conn.execute("INSERT OR IGNORE INTO case_decision_audit VALUES (?, ?)",
+                               (decision_ref, event_hash))
 
     def action_state(self, mission_id: str, idempotency_key: str) -> str | None:
         with self._lock:
@@ -636,6 +717,7 @@ class GatewayStore:
                                       ToolReceipt.model_validate_json(prior["receipt_json"]),
                                       json.loads(prior["result_json"]), replayed=True)
 
+            self._assert_case_decision(request, now)
             used = (self._conn.execute("SELECT COALESCE(SUM(calls),0) FROM gateway_usage WHERE mission_id=?",
                                        (request.mission_id,)).fetchone()[0]
                     + self._conn.execute("SELECT COUNT(*) FROM action_receipts WHERE mission_id=?",
@@ -671,6 +753,38 @@ class GatewayStore:
                                 outcome.outcome, outcome.code, outcome.receipt.model_dump_json(),
                                 json.dumps(outcome.result, sort_keys=True), now.isoformat()))
             return outcome
+
+    def _assert_case_decision(self, request: ToolRequest, now: datetime) -> None:
+        mission = self._conn.execute("SELECT * FROM case_missions WHERE mission_id=?",
+                                     (request.mission_id,)).fetchone()
+        if mission is None:
+            return  # existing explicitly issued synthetic operator grants
+        args = request.arguments
+        if mission["case_id"] != args["case_id"] or now >= datetime.fromisoformat(mission["expires_at"]):
+            raise ActionDenied("CASE_GRANT_INVALID", "evidence mission scope or validity ended")
+        if self._conn.execute("SELECT 1 FROM case_effect_authority WHERE mission_id=? AND verb=?",
+                              (request.mission_id, args["action"])).fetchone() is None:
+            raise ActionDenied("CASE_EFFECT_NOT_PERMITTED", "signed case scope does not allow this effect")
+        grant = self._conn.execute("SELECT status_json,audit_confirmed FROM grant_status WHERE grant_id=?",
+                                  (mission["grant_id"],)).fetchone()
+        if (grant is None or not grant["audit_confirmed"]
+                or json.loads(grant["status_json"])["state"] not in ("ACTIVE", "COMPLETED")):
+            raise ActionDenied("CASE_GRANT_INVALID", "evidence mission authority is inactive")
+        row = self._conn.execute("SELECT decision_json FROM case_decisions JOIN case_decision_audit USING(decision_ref) "
+                                 "WHERE decision_ref=? AND mission_id=? "
+                                 "AND case_id=?", (args["justification_ref"], request.mission_id,
+                                                   args["case_id"])).fetchone()
+        if row is None:
+            raise ActionDenied("EVIDENCE_DECISION_REQUIRED", "action requires the current case evidence decision")
+        decision = json.loads(row["decision_json"])
+        if (args["justification_ref"] != "DEC-" + canonical_digest(decision)
+                or decision["eligible"] is not True or decision["policy_version"] != CASE_EVIDENCE_POLICY):
+            raise ActionDenied("EVIDENCE_DECISION_INVALID", "evidence decision cannot authorize a case effect")
+        current_case = self._conn.execute("SELECT version FROM cases WHERE case_id=?", (args["case_id"],)).fetchone()
+        if (decision["evidence_revision"] != self._case_evidence_revision(args["case_id"])
+                or decision["case_version"] != args["expected_version"]
+                or decision["case_version"] != current_case["version"]):
+            raise ActionDenied("STALE_EVIDENCE_DECISION", "case or evidence changed after evaluation")
 
 
 
@@ -779,7 +893,9 @@ class SecureToolGateway:
             (expires - started).total_seconds(), assignment.resource_limits.max_wall_clock_seconds,
             grant.global_resource_limits.max_wall_clock_seconds)
         failure_code: str | None = None
-        for attempt in range(MAX_TOOL_ATTEMPTS):
+        attempts = 1 if any(entry.resource_type == PREMISE_RESOURCE for entry in assignment.authorized_scope) \
+            else MAX_TOOL_ATTEMPTS
+        for attempt in range(attempts):
             now = self._clock()
             if min(deadline - time.monotonic(), (expires - now).total_seconds()) <= 0:
                 self._audit_decision(request, False, ("TOOL_DEADLINE_REACHED",))
@@ -810,7 +926,7 @@ class SecureToolGateway:
                 continue
             break
         else:
-            self._tool_failed(request, definition, failure_code, started, attempts=MAX_TOOL_ATTEMPTS)
+            self._tool_failed(request, definition, failure_code, started, attempts=attempts)
         try:
             validate_result = self._result_validators.get(operation_key)
             if validate_result is not None:
@@ -832,7 +948,8 @@ class SecureToolGateway:
                                f"{receipt.receipt_id} records the rejection") from exc
         receipt = self._make_receipt(request, definition, ExecutionStatus.SUCCEEDED, result, None, started,
                                      self._clock())
-        self._persist_receipt(request, receipt, result)
+        case_id = next((e.selector for e in grant.authorized_scope if e.resource_type == "case"), None)
+        self._persist_receipt(request, receipt, result, case_id=case_id if request.tool_id == "log_search" else None)
         return GatewayResult(result, receipt)
 
     def execute_action(self, request: ToolRequest, credential_signature: str | bytes) -> ActionResult:
@@ -968,6 +1085,14 @@ class SecureToolGateway:
 
     def _check_source_scope(self, request: ToolRequest, assignment: AgentAssignment) -> None:
         """Deny (and audit) any log read outside the sources assigned to this worker's role."""
+        premise_sources = tuple(e.selector for e in assignment.authorized_scope if e.resource_type == PREMISE_RESOURCE)
+        if premise_sources:
+            if (assignment.worker_role != "responder" or not assignment.assignment_id.endswith(f"-{PREMISE_TASK}")
+                    or (request.tool_id, request.operation_id) != ("log_search", "search")
+                    or premise_sources != (request.arguments.get("source"),)):
+                self._deny(request, "SOURCE_OUT_OF_SCOPE")
+                raise AuthorizationDenied("request does not match its signed premise source")
+            return
         if request.tool_id != "log_search" or not is_source_scoped(assignment.authorized_scope):
             return
         source = request.arguments.get("source")
@@ -1002,8 +1127,9 @@ class SecureToolGateway:
         self._persist_receipt(request, receipt, None)
         raise ToolCallFailed(code, attempts=attempts, receipt=receipt, retry_blocked=retry_blocked)
 
-    def _persist_receipt(self, request: ToolRequest, receipt: ToolReceipt, result: Any) -> None:
-        self._store.store_result(request, receipt, result)
+    def _persist_receipt(self, request: ToolRequest, receipt: ToolReceipt, result: Any, *,
+                         case_id: str | None = None) -> None:
+        self._store.store_result(request, receipt, result, case_id=case_id)
         if self._evidence is not None:
             self._evidence.store_receipt(receipt)
         if self._recorder is not None:

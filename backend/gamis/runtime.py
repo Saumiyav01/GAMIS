@@ -6,7 +6,7 @@ import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from gamis.agents.orchestrator import MissionOrchestrator, MissionStore
 from gamis.agents.intelligence import EvidenceIntelligence
@@ -29,7 +29,8 @@ from gamis.schemas.mission import MissionGrant, ScopeEntry
 from gamis.aggregation.gating import ClaimType
 from gamis.aggregation.planner import SourcePlan, catalog_from_seed, distribute_to_roles, plan_sources
 from gamis.evaluation.loader import load_all
-from gamis.schemas.separation import CASE_TOOL_CALL_CAP, source_scope_entries, validate_source_split
+from gamis.schemas.separation import (CASE_TOOL_CALL_CAP, PREMISE_RESOURCE, source_scope_entries,
+                                      validate_source_split)
 from gamis.schemas.policy import PolicyVersion
 from gamis.schemas.signature import SignedObjectType
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -173,9 +174,20 @@ class LocalRuntime:
         return False
 
     def create_grant(self, objective: str, host: str, indicator: str,
-                     sources_by_role: Mapping[str, Sequence[str]] | None = None) -> MissionGrant:
+                     sources_by_role: Mapping[str, Sequence[str]] | None = None, *,
+                     case_id: str | None = None, premise_sources: tuple[str, ...] = (),
+                     case_effects: tuple[str, ...] = ()) -> MissionGrant:
         if sources_by_role:
             validate_source_split(sources_by_role, ROLE_TO_WORKER)
+        if (case_id is not None and not sources_by_role) or (premise_sources and case_id is None):
+            raise ValueError("governed case and premise sources require a scoped case plan")
+        if case_effects and (case_id is None or not self.action_enabled):
+            raise ValueError("case effects require an enabled, scoped case plan")
+        effects = tuple(ActionVerb(verb) for verb in case_effects)
+        if premise_sources:
+            initial = {source for sources in sources_by_role.values() for source in sources}
+            if len(initial) >= CASE_TOOL_CALL_CAP or initial.intersection(premise_sources):
+                raise ValueError("premise reads need a separate source and one available case call")
         now = self.clock()
         mission_id = f"MIS-{uuid.uuid4().hex[:12]}"
         grant_id = f"GRANT-{uuid.uuid4().hex[:12]}"
@@ -185,7 +197,10 @@ class LocalRuntime:
                 ScopeEntry(resource_type="dataset", selector="synthetic-seeds").model_dump(mode="json"),
                 ScopeEntry(resource_type="host", selector=host).model_dump(mode="json"),
                 ScopeEntry(resource_type="indicator", selector=indicator).model_dump(mode="json"),
-                *(e.model_dump(mode="json") for e in source_scope_entries(sources_by_role or {}))],
+                *(e.model_dump(mode="json") for e in source_scope_entries(sources_by_role or {})),
+                *([ScopeEntry(resource_type="case", selector=case_id)] if case_id is not None else []),
+                *(ScopeEntry(resource_type="case-effect", selector=verb.value) for verb in effects),
+                *(ScopeEntry(resource_type=PREMISE_RESOURCE, selector=source) for source in premise_sources)],
             "permitted_roles": tuple(ROLE_TO_WORKER), "permitted_tools": ("log_search", "intel_lookup"),
             "permitted_operations": ({"tool_id": "log_search", "operation_id": "search", "permission_class": "READ"},
                                      {"tool_id": "intel_lookup", "operation_id": "lookup",
@@ -199,11 +214,14 @@ class LocalRuntime:
                 "minimum_items": 1, "require_tool_receipts": True, "accepted_source_types": ["TOOL_RESULT"],
                 "applies_to_roles": ()}],
             "policy_version": POLICY.model_dump(mode="json"), "issued_at": now,
-            "expires_at": now + timedelta(days=30), "issuer_identity": self.issuer_signer.principal,
+            "expires_at": now + (timedelta(hours=1) if case_id is not None else timedelta(days=30)),
+            "issuer_identity": self.issuer_signer.principal,
             "revocation_reference": f"REV-{uuid.uuid4().hex[:12]}",
         }
         grant = MissionGrant.model_validate(raw)
         grant = issue_mission_grant(grant, self.issuer_signer, now=now, recorder=self.recorder)
+        if case_id is not None:
+            self.gateway_store.register_case_mission(grant, case_id)
         self.memory_status.activate(grant, now)
         self.grant_status.activate(grant, now)
         return grant
@@ -279,16 +297,25 @@ class LocalRuntime:
 
     def execute_grant(self, grant: MissionGrant, objective: str, *, host: str = "web-01",
                       indicator: str = "203.0.113.50", configuration: LLMConfiguration | None = None,
-                      provider_instance: LLMProvider | None = None) -> Any:
+                      provider_instance: LLMProvider | None = None,
+                      after_collect: Callable | None = None) -> Any:
         configuration = configuration or self.configuration
         provider_instance = provider_instance or (
             self.provider if configuration == self.configuration else create_provider(configuration))
         try:
             self.validate_provider(configuration, provider_instance)
-            report = self._orchestrator(grant, configuration=configuration,
-                                        provider_instance=provider_instance).run(
-                                            grant, objective, host=host, indicator=indicator)
-            report = self._add_evidence_intelligence(report)
+            orchestrator = self._orchestrator(grant, configuration=configuration,
+                                               provider_instance=provider_instance)
+            report = orchestrator.run(grant, objective, host=host, indicator=indicator,
+                                      defer_completion=after_collect is not None)
+            report = self._add_evidence_intelligence(report, persist=after_collect is None)
+            if after_collect is not None:
+                collected = after_collect(report, orchestrator)
+                if collected is report:
+                    self.mission_store.finish(report, self.clock())
+                else:
+                    report = self._add_evidence_intelligence(collected)
+                orchestrator._checkpoint(grant)
         except Exception as exc:
             self.grant_status.suspend(grant.grant_id, self.clock(),
                                       f"mission execution failed: {type(exc).__name__}"[:250])
@@ -304,6 +331,8 @@ class LocalRuntime:
             self.provider if configuration == self.configuration else create_provider(configuration))
         mission = self.mission_store.mission(mission_id)
         grant = self.mission_store.grant(mission_id)
+        if any(entry.resource_type == "case" for entry in grant.authorized_scope):
+            raise RuntimeError("governed case recovery preserves the last decision; submit a new scoped mission")
         status = self.grant_status.get(grant.grant_id)
         if status is None or status.state.value != "ACTIVE":
             raise RuntimeError("mission cannot resume: its durable grant is not ACTIVE")
@@ -402,7 +431,7 @@ class LocalRuntime:
             checkpoint_context=self._checkpoint_context, checkpoint_callback=self._checkpoint_callback,
             recovery_callback=self._recovery_callback)
 
-    def _add_evidence_intelligence(self, report):
+    def _add_evidence_intelligence(self, report, *, persist: bool = True):
         intelligence = EvidenceIntelligence(self.evidence).analyze(
             report.mission_id, report.worker_reports, report.claims)
         enriched = type(report).model_validate({
@@ -410,7 +439,8 @@ class LocalRuntime:
             "evidence_count": intelligence.evidence_count, "receipt_count": len(intelligence.receipt_ids),
             "receipt_ids": intelligence.receipt_ids,
         })
-        self.mission_store.finish(enriched, self.clock())
+        if persist:
+            self.mission_store.finish(enriched, self.clock())
         return enriched
 
     def _checkpoint_context(self, grant: MissionGrant) -> dict[str, Any]:

@@ -1,10 +1,11 @@
 """Deterministic, provenance-preserving evidence correlation and claim assessment."""
 from __future__ import annotations
 
-import re
 from collections import defaultdict
+from itertools import islice
 
-from gamis.agents.intelligence_models import (ConfidenceAssessment, ContradictionType, EvidenceContradiction,
+from gamis.aggregation.alignment import align_workers
+from gamis.agents.intelligence_models import (ClaimRelationship, ConfidenceAssessment, ContradictionType, EvidenceContradiction,
                                               EvidenceCorrelation, EvidenceIntelligenceReport, VerificationStatus,
                                               VerifiedClaim)
 from gamis.agents.models import LLMClaim, WorkerReport
@@ -121,7 +122,21 @@ class EvidenceIntelligence:
                     claim_ids=(claim_id,)))
 
         contradictions.extend(self._source_contradictions(items.values()))
-        contradictions.extend(self._cross_claim_contradictions(claim_assessments))
+        alignments = list(islice(align_workers(claim_assessments, items), 1025))
+        if len(alignments) > 1024:
+            gaps.append("Claim alignment reached its 1,024-pair limit. Remaining pairs were not classified.")
+            alignments.pop()
+        claims_by_id = {claim.claim_id: claim for claim in claim_assessments}
+        for alignment in alignments:
+            if alignment.relationship is ClaimRelationship.DIRECT_CONTRADICTION:
+                related = [claims_by_id[claim_id] for claim_id in alignment.claim_ids]
+                evidence_ids = {eid for claim in related
+                                for eid in (*claim.supporting_evidence_ids, *claim.contradicting_evidence_ids)}
+                contradictions.append(EvidenceContradiction(
+                    contradiction_id="CON-" + canonical_digest(alignment.claim_ids)[:24],
+                    contradiction_type=ContradictionType.DIRECT_CONTRADICTION,
+                    description="Workers disagree about a matched proposition within shared observed context.",
+                    evidence_ids=tuple(sorted(evidence_ids)), claim_ids=alignment.claim_ids))
         for contradiction in contradictions:
             gaps.append(contradiction.description)
         if not claim_assessments:
@@ -134,7 +149,8 @@ class EvidenceIntelligence:
         return EvidenceIntelligenceReport(
             evidence_count=len(all_evidence_ids), receipt_ids=all_receipt_ids,
             evidence_correlations=tuple(correlations), contradictions=tuple(contradictions),
-            verified_claims=tuple(claim_assessments), evidence_gaps=tuple(dict.fromkeys(gaps)),
+            verified_claims=tuple(claim_assessments), evidence_gaps=tuple(dict.fromkeys(g[:256] for g in gaps))[:1024],
+            claim_alignments=tuple(alignments),
             supporting_evidence_ids=tuple(sorted(supporting)),
             contradicting_evidence_ids=tuple(sorted(contradicting)),
             limitations=("Evidence strength is deterministic and separate from model confidence.",
@@ -237,26 +253,4 @@ class EvidenceIntelligence:
                     contradiction_type=kind,
                     description=f"Source record {record_id} has conflicting content or timestamps; neither version was removed.",
                     evidence_ids=tuple(sorted(item.evidence_id for item in group))))
-        return found
-
-    @staticmethod
-    def _cross_claim_contradictions(claims: list[VerifiedClaim]) -> list[EvidenceContradiction]:
-        grouped: dict[str, list[VerifiedClaim]] = defaultdict(list)
-        for claim in claims:
-            normalized = re.sub(r"\W+", " ", claim.description.casefold()).strip()
-            grouped[normalized].append(claim)
-        found = []
-        for statement, group in grouped.items():
-            if len(group) < 2:
-                continue
-            supports = {eid for claim in group for eid in claim.supporting_evidence_ids}
-            contradicts = {eid for claim in group for eid in claim.contradicting_evidence_ids}
-            if supports & contradicts:
-                claim_ids = tuple(sorted(claim.claim_id for claim in group))
-                evidence_ids = tuple(sorted(supports | contradicts))
-                found.append(EvidenceContradiction(
-                    contradiction_id="CON-" + canonical_digest({"statement": statement, "claims": claim_ids})[:24],
-                    contradiction_type=ContradictionType.DIRECT_CONTRADICTION,
-                    description="Workers cite the same claim with conflicting evidence relations.",
-                    evidence_ids=evidence_ids, claim_ids=claim_ids))
         return found

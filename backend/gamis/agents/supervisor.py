@@ -16,7 +16,8 @@ from gamis.schemas.common import PermissionClass, Principal, PrincipalType
 from gamis.schemas.mission import MissionGrant
 from gamis.schemas.policy import ResourceLimits, StoppingCondition, ToolCallLimit
 from gamis.schemas.tools import ToolRequest
-from gamis.schemas.separation import WORKER_TOOL_CALL_CAP, is_source_scoped, permitted_sources, role_scope_entries
+from gamis.schemas.separation import (PREMISE_RESOURCE, PREMISE_TASK, SOURCE_RESOURCE, WORKER_TOOL_CALL_CAP,
+                                      is_source_scoped, permitted_sources, role_scope_entries)
 
 Clock = Callable[[], datetime]
 NO_ACTION_GRANT = "NO-ACTION-GRANT"
@@ -80,7 +81,8 @@ class Supervisor:
             raise ValueError("source-scoped mission assigns sources to no role")
         return MissionPlan(tasks=tuple(kept))
 
-    def issue_assignment(self, task: MissionTask, grant: MissionGrant) -> AgentAssignment:
+    def issue_assignment(self, task: MissionTask, grant: MissionGrant, *,
+                         premise_source: str | None = None) -> AgentAssignment:
         """Convert an LLM task into a fixed READ-only proposal; Authority alone signs it."""
         now = self._clock()
         operations = tuple(p for p in grant.permitted_operations if p.permission_class is PermissionClass.READ
@@ -88,14 +90,26 @@ class Supervisor:
         tools = tuple(sorted({p.tool_id for p in operations}))
         if not tools or not operations:
             raise ValueError("mission grant has no supported READ operations for synthetic investigation")
-        if is_source_scoped(grant.authorized_scope) and not permitted_sources(grant.authorized_scope,
-                                                                               task.worker_role):
+        scope = tuple(entry for entry in role_scope_entries(grant.authorized_scope, task.worker_role)
+                      if entry.resource_type not in (PREMISE_RESOURCE, "case-effect"))
+        if premise_source is not None:
+            premise_scope = tuple(entry for entry in grant.authorized_scope
+                                  if entry.resource_type == PREMISE_RESOURCE and entry.selector == premise_source)
+            if task.worker_role != "responder" or task.task_id != PREMISE_TASK or len(premise_scope) != 1:
+                raise ValueError("premise reads require the fixed verification task and scoped source")
+            scope = tuple(entry for entry in scope if entry.resource_type != SOURCE_RESOURCE) + premise_scope
+            operations = tuple(p for p in operations if p.key == ("log_search", "search"))
+            if not operations:
+                raise ValueError("mission does not allow the premise read operation")
+            tools = ("log_search",)
+        elif is_source_scoped(grant.authorized_scope) and not permitted_sources(grant.authorized_scope,
+                                                                                task.worker_role):
             raise ValueError(f"role {task.worker_role} has no sources assigned in this source-scoped mission")
         sources = permitted_sources(grant.authorized_scope, task.worker_role)
         # Size the budget to the work (authority caps the SUM of assignment limits at the case ceiling of 8):
         # one read per assigned source, else search + intel (follow-up re-check: search only). Never above 3.
-        calls = min(WORKER_TOOL_CALL_CAP, len(sources) if sources
-                    else 1 if task.task_id == "followup-verification-gap" else 2)
+        calls = (1 if premise_source is not None or task.task_id == "followup-verification-gap"
+                 else min(WORKER_TOOL_CALL_CAP, len(sources) if sources else 2))
         assignment_id = f"ASG-{grant.mission_id}-{task.task_id}"
         proposal = AgentAssignment.model_validate({
             "assignment_id": assignment_id, "mission_id": grant.mission_id, "grant_id": grant.grant_id,
@@ -103,7 +117,7 @@ class Supervisor:
             "task_objective": task.objective, "task_description": f"{task.objective} Success criteria: "
                                                                   + "; ".join(task.success_criteria),
             "success_criteria": task.success_criteria, "permitted_tools": tools,
-            "authorized_scope": role_scope_entries(grant.authorized_scope, task.worker_role),
+            "authorized_scope": scope,
             "permitted_operations": operations, "forbidden_actions": ("case_action", "all ACTION operations"),
             "permission_class": PermissionClass.READ,
             "resource_limits": ResourceLimits(max_tool_calls=calls, max_wall_clock_seconds=600,

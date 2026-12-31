@@ -12,6 +12,9 @@ from typing import Iterable, Mapping, Sequence
 from gamis.schemas.mission import ScopeEntry
 
 SOURCE_RESOURCE = "source"
+PREMISE_RESOURCE = "premise-source"
+PREMISE_TASK = "phase2-premise-read"
+CASE_EVIDENCE_POLICY = "synthetic-case-evidence.v2"
 WORKER_TOOL_CALL_CAP = 3   # hard cap per worker
 CASE_TOOL_CALL_CAP = 8     # hard cap per case (mission-wide)
 

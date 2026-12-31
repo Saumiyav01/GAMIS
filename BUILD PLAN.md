@@ -2,7 +2,7 @@
 
 ## GAMIS software MVP | Build plan and verification report
 
-Created 30 December 2026 · Current phase 1 · Build status VERIFIED · Phase 2 PLANNED · Release BLOCKED
+Created 30 December 2026 · Current phase 2 · Build status IN PROGRESS · Release BLOCKED
 
 This file is the single ongoing software build record. Update it in place after each work session. Keep previous attempts, including failures. The existing docs/WORK_STATUS.md is historical background. Preserve it. Hardware, robotics, eBPF and TPM are deferred.
 
@@ -23,7 +23,7 @@ The inspected checkout was at 535d244, one commit ahead and thirteen behind fetc
 | Phase | Workstream | State | Tested revision | Tests / cross-check | Reviewer / date |
 |---|---|---|---|---|---|
 | 1 | Repository and integration baseline | VERIFIED | 2d39a17 | 607 passed / clean Chrome, SQLite and wheel cross-check | Codex · 2026-12-30 |
-| 2 | Evidence intelligence | PLANNED | — | Pending / Pending | — |
+| 2 | Evidence intelligence | IN PROGRESS | af8b472 baseline | Baseline 607 passed · final cross-check pending | Codex · 2026-12-31 |
 | 3 | Live AI integration | LOCKED | — | Pending / Pending | — |
 | 4 | Authorization and software containment | LOCKED | — | Pending / Pending | — |
 | 5 | Real data ingestion | LOCKED | — | Pending / Pending | — |
@@ -158,6 +158,12 @@ Duplicate this entry for each attempt and keep previous entries. Initial status 
 | Regression results and supporting evidence or CI run | Pending |
 | Defects, fixes, retest results and remaining risks | Pending |
 | Reviewer, date and gate decision | PENDING — advancement blocked |
+
+### 2026-12-31 Phase 2 implementation
+
+- Reproduced all 607 Phase 1 tests on the starting revision. Recorded the existing report as Markdown with SHA-256 `62dd20d3909eecec009cf4fab777c2f79a8afb495e7446dc0c3a8292043f9ca3` and retained the original bytes.
+- The canonical engineering report is `docs/phase1/COMPLETION_REPORT.md`. Its linked Phase 1 architecture, decisions, references, threat model, and validation files retain their historical content.
+- Phase 2 implements receipted historical acquisition checks, one bounded follow-up, persisted decision inputs, and a transactional evidence and case-version fence. Integrated validation and report closure are in progress.
 
 ## Phase 3 — Live AI integration
 

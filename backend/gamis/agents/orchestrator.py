@@ -355,7 +355,8 @@ class MissionOrchestrator:
         self.recovery_callback = recovery_callback
         self.max_task_retries = max_task_retries
 
-    def run(self, grant: MissionGrant, objective: str, *, host: str, indicator: str) -> InvestigationReport:
+    def run(self, grant: MissionGrant, objective: str, *, host: str, indicator: str,
+            defer_completion: bool = False) -> InvestigationReport:
         self.store.create(grant, objective, self.clock())
         started = time.monotonic()
         try:
@@ -368,7 +369,8 @@ class MissionOrchestrator:
         except Exception as exc:
             self.store.fail(grant.mission_id, self.clock(), f"{type(exc).__name__}: {exc}")
             raise
-        return self._execute(grant, objective, plan, host=host, indicator=indicator, started=started, resuming=False)
+        return self._execute(grant, objective, plan, host=host, indicator=indicator, started=started,
+                             resuming=False, defer_completion=defer_completion)
 
     def resume(self, mission_id: str, *, host: str, indicator: str) -> InvestigationReport:
         checkpoint = self.store.verify_checkpoints(mission_id)
@@ -406,7 +408,7 @@ class MissionOrchestrator:
                 and all(operation.permission_class.value == "READ" for operation in assignment.permitted_operations))
 
     def _execute(self, grant: MissionGrant, objective: str, plan: MissionPlan, *, host: str, indicator: str,
-                 started: float, resuming: bool) -> InvestigationReport:
+                 started: float, resuming: bool, defer_completion: bool = False) -> InvestigationReport:
         assignments: dict[str, AgentAssignment] = {}
         failures: dict[str, str] = {}
         reports: dict[str, WorkerReport] = {}
@@ -638,7 +640,8 @@ class MissionOrchestrator:
                     worker_reports=(), evidence_count=0, receipt_count=0, confidence=0.0,
                     limitations=("No worker completed; the report contains no evidence-backed findings.",),
                     missing_information=("All assigned investigation evidence.",))
-            self.store.finish(report, self.clock())
+            self.store.finish(report.model_copy(update={"status": "partial"}) if defer_completion else report,
+                              self.clock())
             self._checkpoint(grant)
             if state != "complete" and self.recovery_callback is not None:
                 self.recovery_callback("PARTIAL_COMPLETION", grant, state=state,

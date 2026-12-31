@@ -17,12 +17,18 @@ const EXAMPLES: { label: string; caseId: CaseId; objective: string; note: string
     objective: "Assess whether the impossible-travel login for frank on ws-08 is a genuine incident and escalate if justified." },
   { label: "Disputed case: pen-test window", caseId: "ENG-07", note: "a scheduled change covers the activity",
     objective: "Assess whether the impossible-travel login for erin on ws-07 is a genuine incident." },
+  { label: "Historical witness", caseId: "ENG-09", note: "one follow-up read is available",
+    objective: "Assess the login evidence and check any historical collection proof needed for review." },
+  { label: "Independent corroboration", caseId: "ENG-10", note: "one independent source remains",
+    objective: "Assess whether a separately collected login record supports the endpoint observation." },
   { label: "Legacy web-01 brute force", caseId: "INV-001", note: "original unscoped investigation",
     objective: "Investigate suspicious authentication activity on host web-01 around 2026-01-10T08:15Z." },
 ];
 
 const CASE_LABEL: Record<CaseId, string> = {
   "ENG-08": "ENG-08 · ws-08 (clean)", "ENG-07": "ENG-07 · ws-07 (disputed)", "INV-001": "INV-001 · web-01 (legacy)",
+  "ENG-09": "ENG-09 · Historical witness",
+  "ENG-10": "ENG-10 · Independent corroboration",
 };
 
 type Phase = "idle" | "submitting" | "streaming" | "done" | "error";
@@ -77,6 +83,7 @@ export function LiveRun({ baselines }: { baselines: Baselines | null }) {
 
   const busy = phase === "submitting" || phase === "streaming";
   const trace = complete?.trace ?? null;
+  const reviewOnly = caseId === "ENG-09" || caseId === "ENG-10";
 
   return (
     <div className="space-y-4">
@@ -117,8 +124,10 @@ export function LiveRun({ baselines }: { baselines: Baselines | null }) {
               <div className="grid gap-2 sm:grid-cols-2">
                 <PolicyOption checked={policy === "read_only"} onChange={() => setPolicy("read_only")} title="READ-only"
                   detail="Investigate and report the verdict. No case action is requested." />
-                <PolicyOption checked={policy === "auto_restrict"} onChange={() => setPolicy("auto_restrict")} title="Restrict auto-allowed"
-                  detail="If the gate clears: review + a 15-minute restrict. Isolate waits for human approval." />
+                <PolicyOption checked={policy === "auto_restrict"} onChange={() => setPolicy("auto_restrict")}
+                  title={reviewOnly ? "Request analyst review" : "Restrict auto-allowed"}
+                  detail={reviewOnly ? "Set the review flag when the evidence gate clears."
+                    : "If the gate clears: review + a 15-minute restrict. Isolate waits for human approval."} />
               </div>
             </fieldset>
 
@@ -141,6 +150,7 @@ export function LiveRun({ baselines }: { baselines: Baselines | null }) {
       {trace && (
         <>
           <VerdictBanner complete={complete!} />
+          {complete?.evidence_decision && <DecisionDetails decision={complete.evidence_decision} />}
           <div className="grid gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
             <WorkOrderPanel order={trace.work_order} usage={trace.budget_usage} />
             <EvidenceGraph graph={trace.evidence_graph} gating={trace.evidence_bundle.gated_claim} />
@@ -163,6 +173,31 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted">{label}</span>
       {children}
     </label>
+  );
+}
+
+function DecisionDetails({ decision }: { decision: NonNullable<CompleteData["evidence_decision"]> }) {
+  return (
+    <Panel title="Evidence decision">
+      <div className="space-y-2 text-sm">
+        <p>Independent families {decision.before.qualifying_families.length} → {decision.after.qualifying_families.length}</p>
+        {decision.read_plan.selected_query_id && (
+          <p>Follow-up {decision.read_plan.selected_query_id} · {decision.read_outcome}</p>
+        )}
+        {decision.after.blockers.length > 0 && <p>Unresolved {decision.after.blockers.join(", ")}</p>}
+        {decision.sensitivity.length > 0 && (
+          <details>
+            <summary>Evidence sensitivity</summary>
+            <ul className="mt-1 space-y-1">
+              {decision.sensitivity.map((item) => (
+                <li key={`${item.kind}-${item.removed_id}`}>Without {item.removed_id}, changes {item.changed_premises.join(", ")}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+        <p className="break-all font-mono text-xs text-muted">{decision.decision_ref}</p>
+      </div>
+    </Panel>
   );
 }
 

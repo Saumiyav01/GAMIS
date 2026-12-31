@@ -19,7 +19,7 @@ from typing import Annotated, Any, Mapping, Protocol, Self
 from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from gamis.evidence.sanitize import audit_safe_text
-from gamis.schemas.common import (CompletionStatus, ExecutionStatus, Identifier, JsonObject, MissionState,
+from gamis.schemas.common import (CompletionStatus, Count, ExecutionStatus, Flag, Identifier, JsonObject, MissionState,
                                   PermissionClass, Principal, PrincipalType, SemVer, Sha256Hex, ShortText,
                                   SourceType, StoppingConditionType, StrictModel, UtcDatetime)
 from gamis.schemas.policy import PolicyVersion
@@ -67,6 +67,7 @@ class AuditEventType(StrEnum):
     WORKER_RETRIED = "WORKER_RETRIED"
     ACTION_RECONCILIATION_REQUIRED = "ACTION_RECONCILIATION_REQUIRED"
     ACTION_RECONCILED = "ACTION_RECONCILED"
+    CASE_EVIDENCE_EVALUATED = "CASE_EVIDENCE_EVALUATED"
     GRANT_ISSUED = "GRANT_ISSUED"
     GRANT_VERIFIED = "GRANT_VERIFIED"
     GRANT_VERIFICATION_FAILED = "GRANT_VERIFICATION_FAILED"
@@ -128,6 +129,16 @@ class MissionPayload(StrictModel):
     objective_digest: Sha256Hex | None = None   # digest only: objectives may be sensitive
     reason: AuditText | None = None
     stop_condition: StoppingConditionType | None = None
+
+
+class CaseDecisionPayload(StrictModel):
+    case_id: Identifier
+    decision_ref: Identifier
+    evidence_revision: Count
+    case_version: Count
+    policy: Identifier
+    eligible: Flag
+    selected_query_id: Identifier | None = None
 
 
 class RecoveryPayload(StrictModel):
@@ -299,6 +310,7 @@ EVENT_SPECS: dict[AuditEventType, tuple[type[StrictModel], tuple[str, ...], froz
     AuditEventType.WORKER_RETRIED: (RecoveryPayload, (_M, _G, _A, _W), None),
     AuditEventType.ACTION_RECONCILIATION_REQUIRED: (RecoveryPayload, (_M, _G, _A, _W), None),
     AuditEventType.ACTION_RECONCILED: (RecoveryPayload, (_M, _G), None),
+    AuditEventType.CASE_EVIDENCE_EVALUATED: (CaseDecisionPayload, (_M, _G), frozenset({_T.SUPERVISOR})),
     AuditEventType.GRANT_ISSUED: (GrantIssuedPayload, (_M, _G), frozenset({_T.MISSION_ISSUER})),
     AuditEventType.GRANT_VERIFIED: (GrantVerificationPayload, (_M, _G), None),
     AuditEventType.GRANT_VERIFICATION_FAILED: (GrantVerificationPayload, (_M, _G), None),
@@ -332,7 +344,8 @@ _CATEGORY_PREFIXES = (("LEDGER", AuditCategory.LEDGER), ("CHECKPOINT", AuditCate
                       ("ASSIGNMENT", AuditCategory.ASSIGNMENT), ("WORKER", AuditCategory.WORKER),
                       ("REGISTRY", AuditCategory.REGISTRY), ("TOOL_REGISTERED", AuditCategory.REGISTRY),
                       ("TOOL_STATUS", AuditCategory.REGISTRY), ("TOOL", AuditCategory.TOOL),
-                      ("AUTHORIZATION", AuditCategory.TOOL), ("EVIDENCE", AuditCategory.EVIDENCE))
+                      ("AUTHORIZATION", AuditCategory.TOOL), ("CASE_EVIDENCE", AuditCategory.EVIDENCE),
+                      ("EVIDENCE", AuditCategory.EVIDENCE))
 assert set(EVENT_SPECS) == set(AuditEventType)
 
 

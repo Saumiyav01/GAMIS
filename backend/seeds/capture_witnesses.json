@@ -1,0 +1,36 @@
+[
+  {
+    "accepted": true,
+    "capture_version": 1,
+    "case_ids": [
+      "ENG-07"
+    ],
+    "collector_id": "edr",
+    "coverage": "observed",
+    "ended_at": "2026-01-12T09:10:30Z",
+    "record_digest": "4860eed7e1e51cb53f01ca2b179b0e8868132ec42dfa1a27272db56b4b23d391",
+    "record_id": "L-018",
+    "started_at": "2026-01-12T09:10:30Z",
+    "verifier_id": "ckpt",
+    "witness_digest": "64bc0b99e3a882a141abfb1d9ebda58d7c1cc8c7942feddc153d2f6526096fb0",
+    "witness_id": "L-020"
+  },
+  {
+    "accepted": true,
+    "capture_version": 1,
+    "case_ids": [
+      "ENG-08",
+      "ENG-09",
+      "ENG-10"
+    ],
+    "collector_id": "edr",
+    "coverage": "observed",
+    "ended_at": "2026-01-13T14:05:30Z",
+    "record_digest": "e5b7d675031fc7b7bba3ccc78e3780303c59e0fe2f0a1cfb05ae922d5c0238cd",
+    "record_id": "L-025",
+    "started_at": "2026-01-13T14:05:30Z",
+    "verifier_id": "ckpt",
+    "witness_digest": "38434863dfb8cdebf436d1cd8a5c8aa3c41efae3a1c001fceea2c2f4cadf6d15",
+    "witness_id": "L-027"
+  }
+]

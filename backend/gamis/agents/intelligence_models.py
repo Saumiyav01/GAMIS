@@ -25,6 +25,20 @@ class ContradictionType(StrEnum):
     INSUFFICIENT_CONTEXT = "INSUFFICIENT_CONTEXT"
 
 
+class ClaimRelationship(StrEnum):
+    AGREEMENT = "AGREEMENT"
+    PARTIAL_AGREEMENT = "PARTIAL_AGREEMENT"
+    DIRECT_CONTRADICTION = "DIRECT_CONTRADICTION"
+    CONTEXT_DIFFERENCE = "CONTEXT_DIFFERENCE"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+    UNRELATED = "UNRELATED"
+
+
+class ClaimAlignment(StrictModel):
+    claim_ids: tuple[Identifier, Identifier]
+    relationship: ClaimRelationship
+
+
 class EvidenceCorrelation(StrictModel):
     correlation_id: Identifier
     content_digest: str
@@ -79,3 +93,4 @@ class EvidenceIntelligenceReport(StrictModel):
     supporting_evidence_ids: Annotated[tuple[Identifier, ...], Field(max_length=4096)]
     contradicting_evidence_ids: Annotated[tuple[Identifier, ...], Field(max_length=4096)]
     limitations: Annotated[tuple[ShortText, ...], Field(max_length=1024)]
+    claim_alignments: Annotated[tuple[ClaimAlignment, ...], Field(max_length=1024)] = ()

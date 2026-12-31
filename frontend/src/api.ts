@@ -4,7 +4,7 @@ import type { Trace } from "./types";
 
 export const API_BASE: string = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, "") ?? "";
 
-export type CaseId = "ENG-08" | "ENG-07" | "INV-001";
+export type CaseId = "ENG-08" | "ENG-07" | "ENG-09" | "ENG-10" | "INV-001";
 export type Provider = "mock" | "ollama";
 export type ActionPolicy = "read_only" | "auto_restrict";
 
@@ -44,6 +44,17 @@ export interface CompleteData {
   withheld?: string | null;
   error?: string | null;
   casework_error?: string | null;
+  evidence_decision?: {
+    decision_ref: string;
+    case_version: number;
+    evidence_revision: number;
+    eligible: boolean;
+    before: { qualifying_families: string[]; blockers: string[] };
+    after: { qualifying_families: string[]; blockers: string[] };
+    read_plan: { selected_query_id: string | null; candidates: { query_id: string; addressed_premises: string[] }[] };
+    read_outcome: string;
+    sensitivity: { kind: string; removed_id: string; changed_premises: string[] }[];
+  } | null;
   budget: { read_calls: number; action_calls: number; case_calls: number; case_cap: number; worker_cap: number };
   trace: Trace | null;
 }

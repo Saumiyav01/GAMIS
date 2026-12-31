@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import os
+import sqlite3
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -13,6 +14,8 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
+from gamis.gateway import GatewayError
+from gamis.storage.sqlite import StorageError
 from gamis.llm.provider import LLMConfiguration, LLMError, create_provider
 from gamis.runtime import ROLE_TO_WORKER, WORKER_NAMES, LocalRuntime
 
@@ -61,17 +64,21 @@ class APIContext:
             try:
                 with self.lock:
                     job.status = "RUNNING"
-                report = self.runtime.execute_grant(
-                    grant, objective, host=host, indicator=indicator,
-                    configuration=configuration, provider_instance=provider)
-                if case is not None:
-                    # Gate and act before the job is final, so the stream's `complete` event includes the outcome.
+                def finish_case(report, orchestrator):
+                    if case is None:
+                        return report
                     try:
-                        job.casework = after_report(self.runtime, report, case)
-                    except Exception as exc:  # the investigation itself succeeded; report the casework failure
+                        updated, job.casework = after_report(self.runtime, report, case, orchestrator)
+                        return updated
+                    except (RuntimeError, ValueError, GatewayError, StorageError, sqlite3.Error) as exc:
                         job.casework = Casework(gating={"claim": None, "k": 0, "eligible": False, "families": [],
                                                         "deficits": ["casework_failed"], "contradictions": []},
-                                                error=f"{type(exc).__name__}: {exc}"[:500])
+                                                error=type(exc).__name__)
+                        return report.model_copy(update={"status": "partial"})
+
+                report = self.runtime.execute_grant(
+                    grant, objective, host=host, indicator=indicator,
+                    configuration=configuration, provider_instance=provider, after_collect=finish_case)
                 with self.lock:
                     job.status = report.status.upper()
                 return report
@@ -245,6 +252,7 @@ def _recovery(ctx: APIContext, mission: dict[str, Any]) -> dict[str, Any]:
             "unavailable_reason": "No persisted signed grant; recovery is disabled for this legacy mission.",
         }
     grant = ctx.runtime.mission_store.grant(mission_id)
+    governed = any(entry.resource_type == "case" for entry in grant.authorized_scope)
     status_record = ctx.runtime.grant_status.get(grant.grant_id)
     cancelled, cancel_reason = ctx.runtime.mission_store.cancel_requested(mission_id)
     try:
@@ -259,12 +267,12 @@ def _recovery(ctx: APIContext, mission: dict[str, Any]) -> dict[str, Any]:
     with ctx.lock:
         job = ctx.jobs.get(mission_id)
         job_is_running = job is not None and job.status in {"QUEUED", "RUNNING"}
-    eligible = (mission["status"] in {"RUNNING", "PARTIAL", "INTERRUPTED"}
+    eligible = (not governed and mission["status"] in {"RUNNING", "PARTIAL", "INTERRUPTED"}
                 and grant_active and grant.expires_at > ctx.runtime.clock()
                 and not cancelled and not job_is_running
                 and checkpoints_verified and checkpoint["latest"] is not None)
     return {
-        "mission_id": mission_id, "resume_supported": True, "resume_eligible": eligible,
+        "mission_id": mission_id, "resume_supported": not governed, "resume_eligible": eligible,
         "cancel_requested": cancelled, "cancel_reason": cancel_reason,
         "grant_state": None if status_record is None else status_record.state.value,
         "grant_expires_at": grant.expires_at.isoformat(),
@@ -277,6 +285,8 @@ def _recovery(ctx: APIContext, mission: dict[str, Any]) -> dict[str, Any]:
         "job_is_running": job_is_running,
         "uncertain_actions": [row for row in gateway_state["actions"] if row["state"] == "UNCERTAIN"],
         "reconciliations": gateway_state["reconciliations"],
+        "unavailable_reason": "Governed decisions can be inspected after restart. Use a new scoped mission."
+                              if governed else None,
     }
 
 
@@ -370,7 +380,10 @@ def create_mission(payload: MissionSubmission, request: Request):
     try:
         case = prepare(ctx.runtime, payload.case_id, payload.action_policy)
         host, indicator = case.spec.host, case.spec.indicator
-        grant = ctx.runtime.create_grant(payload.objective, host, indicator, case.sources_by_role)
+        grant = ctx.runtime.create_grant(payload.objective, host, indicator, case.sources_by_role,
+                                         case_id=case.spec.case_id if case.spec.planned else None,
+                                         premise_sources=case.spec.premise_sources,
+                                         case_effects=case.authorized_effects(ctx.runtime.action_enabled))
         ctx.runtime.mission_store.create(grant, payload.objective, ctx.runtime.clock())
         ctx.runtime.mission_store.save_execution_config(grant.mission_id, asdict(configuration))
         job = ctx.submit(grant, payload.objective, host, indicator, configuration, provider, case)
@@ -480,6 +493,17 @@ def get_report(mission_id: str, request: Request):
                                                     "message": f"mission is {mission['status']}; final evidence "
                                                                "intelligence report is not ready"})
     return {"mission_id": mission_id, "report": report}
+
+
+@router.get("/api/missions/{mission_id}/decision")
+def get_evidence_decision(mission_id: str, request: Request):
+    ctx = context(request)
+    _mission(ctx, mission_id)
+    decision = ctx.runtime.gateway_store.case_decision(mission_id)
+    if decision is None:
+        raise HTTPException(status_code=404, detail={"code": "CASE_DECISION_UNAVAILABLE",
+                                                     "message": "No governed evidence decision is stored."})
+    return decision
 
 
 @router.get("/api/missions/{mission_id}/tasks", response_model=TaskListResponse)
