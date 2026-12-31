@@ -1,7 +1,7 @@
 """Source-selection planner for the dual-evidence k check.
 
 Given trusted per-source metadata (the catalog) and the sources already read, choose the smallest set of unread
-sources that can raise the independent family count ``k`` to the policy target. The change schedule is always
+sources that can raise the source-independence count ``k`` to the policy target. The change schedule is always
 included (unless already read) so scheduled tests or maintenance are seen before anything escalates.
 
 The planner reasons only over source metadata (lineage, supported claim types, witness requirements and
@@ -16,8 +16,8 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Iterable, Mapping
 
-from gamis.aggregation.gating import (SUPPORTING_EVENTS, ClaimType, EvidenceRecord, dependency_graph,
-                                      minimum_hitting_set)
+from gamis.aggregation.gating import (MIN_INDEPENDENT_SOURCES, SUPPORTING_EVENTS, ClaimType, EvidenceRecord,
+                                      dependency_graph, minimum_hitting_set)
 from gamis.schemas.separation import CASE_TOOL_CALL_CAP, validate_source_split
 
 SCHEDULE_EVENT = "change_scheduled"
@@ -33,6 +33,9 @@ class SourceInfo:
     requires_witness: bool = False
     is_schedule: bool = False
     covers: frozenset[str] = frozenset()   # sources whose acquisition this source's receipts witness
+    # Per claim type: sources with a record supporting that claim that these receipts witness. Gating checks
+    # witnesses per record, so a receipt for an EDR login record does not vouch for an EDR program record.
+    claim_covers: Mapping[ClaimType, frozenset[str]] = field(default_factory=dict)
 
     @property
     def is_receipt(self) -> bool:
@@ -52,13 +55,17 @@ def catalog_from_seed(events: Iterable[Mapping], *, host: str | None = None) -> 
     for source, recs in sorted(by_source.items()):
         # the graph already unions every record of this source, so all of them share one lineage
         lineage = frozenset().union(*(r.lineage(graph) or frozenset() for r in recs))
-        covers = frozenset(records[w].source for r in recs if r.is_receipt for w in r.witnesses
-                           if w in records and records[w].source is not None)
+        witnessed = [records[w] for r in recs if r.is_receipt for w in r.witnesses
+                     if w in records and records[w].source is not None]
+        covers = frozenset(w.source for w in witnessed)
+        claim_covers = {t: frozenset(w.source for w in witnessed if w.event_type in SUPPORTING_EVENTS[t])
+                        for t in ClaimType}
         catalog[source] = SourceInfo(
             source=source, lineage=lineage, label=min(str(r.display_family) for r in recs),
             supports=frozenset(t for t in ClaimType for r in recs if r.event_type in SUPPORTING_EVENTS[t]),
             requires_witness=any(r.requires_witness for r in recs),
-            is_schedule=any(r.event_type == SCHEDULE_EVENT for r in recs), covers=covers)
+            is_schedule=any(r.event_type == SCHEDULE_EVENT for r in recs), covers=covers,
+            claim_covers=claim_covers)
     return catalog
 
 
@@ -72,7 +79,8 @@ def admitted_lineages(read: Iterable[str], catalog: Mapping[str, SourceInfo],
         if claim_type not in info.supports:
             continue
         if info.requires_witness and not any(
-                s in catalog[r].covers and catalog[r].lineage.isdisjoint(info.lineage) for r in read):
+                s in catalog[r].claim_covers.get(claim_type, frozenset())
+                and catalog[r].lineage.isdisjoint(info.lineage) for r in read):
             continue
         admitted[s] = info.lineage
     return admitted
@@ -96,7 +104,7 @@ class SourcePlan:
 
 
 def plan_sources(claim_type: ClaimType, catalog: Mapping[str, SourceInfo], *, read_sources: Iterable[str] = (),
-                 min_families: int = 2, remaining_calls: int = CASE_TOOL_CALL_CAP) -> SourcePlan:
+                 min_families: int = MIN_INDEPENDENT_SOURCES, remaining_calls: int = CASE_TOOL_CALL_CAP) -> SourcePlan:
     read = frozenset(read_sources)
     k_now = len(projected_families(read, catalog, claim_type))
     schedule = tuple(sorted(s for s, i in catalog.items() if i.is_schedule and s not in read))
@@ -117,7 +125,8 @@ def plan_sources(claim_type: ClaimType, catalog: Mapping[str, SourceInfo], *, re
     counted = admitted_lineages(read, catalog, claim_type)
     candidates: list[str] = []
     kept: list[str] = []          # incident candidates, in order: fewest dependencies first
-    witnesses_of = {s: frozenset(r for r, i in catalog.items() if s in i.covers) for s in catalog}
+    witnesses_of = {s: frozenset(r for r, i in catalog.items() if s in i.claim_covers.get(claim_type, ()))
+                    for s in catalog}
     for s, info in sorted(catalog.items(), key=lambda kv: (kv[1].requires_witness, len(kv[1].lineage), kv[0])):
         if s in read or info.is_schedule:
             continue

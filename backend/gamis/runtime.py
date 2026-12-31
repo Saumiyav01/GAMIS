@@ -26,7 +26,7 @@ from gamis.llm.provider import LLMConfiguration, LLMError, LLMProvider, create_p
 from gamis.schemas.assignment import WorkerIdentity
 from gamis.schemas.common import Principal, PrincipalType
 from gamis.schemas.mission import MissionGrant, ScopeEntry
-from gamis.aggregation.gating import ClaimType
+from gamis.aggregation.gating import MIN_INDEPENDENT_SOURCES, ClaimType
 from gamis.aggregation.planner import SourcePlan, catalog_from_seed, distribute_to_roles, plan_sources
 from gamis.evaluation.loader import load_all
 from gamis.schemas.separation import CASE_TOOL_CALL_CAP, source_scope_entries, validate_source_split
@@ -216,7 +216,7 @@ class LocalRuntime:
                                   configuration=self.configuration, provider_instance=self.provider)
 
     def plan_sources(self, claim_type: ClaimType, host: str, *, read_sources: Sequence[str] = (),
-                     min_families: int = 2) -> tuple[SourcePlan, dict[str, tuple[str, ...]]]:
+                     min_families: int = MIN_INDEPENDENT_SOURCES) -> tuple[SourcePlan, dict[str, tuple[str, ...]]]:
         """Deterministic, model-free source plan for one case plus its disjoint role split (see aggregation.planner).
         The catalog comes from trusted seed/adapter metadata only."""
         catalog = catalog_from_seed(load_all()["logs"], host=host)
@@ -225,7 +225,7 @@ class LocalRuntime:
         return plan, distribute_to_roles(plan.reads, catalog)
 
     def submit_planned(self, claim_type: ClaimType, objective: str = DEFAULT_OBJECTIVE, *, host: str,
-                       indicator: str, min_families: int = 2) -> Any:
+                       indicator: str, min_families: int = MIN_INDEPENDENT_SOURCES) -> Any:
         """Plan the smallest source set that can raise k (always including the change schedule), then run it
         under the normal source-separated grant, so the 3-per-worker / 8-per-case caps still apply."""
         _, sources_by_role = self.plan_sources(claim_type, host, min_families=min_families)

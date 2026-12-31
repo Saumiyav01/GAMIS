@@ -185,11 +185,15 @@ class MissionStream:
         bundle = traces.report_bundle(report, gating, plan=case.plan if case else None, actions=actions,
                                       case_state=self.rt.gateway_store.case_state(case_id),
                                       withheld=work.withheld if work else None)
+        claims = work.claims if work and work.claims else {gating["claim"]["claim_type"] if gating.get("claim")
+                                                           else "login": gating}
+        bundle["gated_claims"] = claims          # every gated claim; gated_claim stays the primary one
+        eligible = work.eligible if work else gating["eligible"]
         within = {"within_case_cap": usage["case_calls"] <= CASE_TOOL_CALL_CAP,
                   "within_worker_cap": all(w["calls"] <= WORKER_TOOL_CALL_CAP for w in usage["per_worker"]
                                            if w["role"] != "supervisor")}
         status = "COMPLETED" if report.status == "complete" else "PARTIAL"
-        verdict = work.verdict if work else ("ELIGIBLE_NO_ACTION" if gating["eligible"] else "WITHHELD")
+        verdict = work.verdict if work else ("ELIGIBLE_NO_ACTION" if eligible else "WITHHELD")
         trace = traces.build_trace(
             scenario_id="live", title="Live run", guardrail="Live mission through the real gateway",
             status=status, stop_reason=f"mission {mission['status'].lower()}; verdict {verdict.lower()}",
@@ -197,7 +201,11 @@ class MissionStream:
             events=events, read_ids=read_ids, gating=gating, bundle=bundle, checks=within, case_id=case_id,
             host=host, action_grants=work.action_grants if work else ())
         self._emit(out, "complete", {
-            **data, "verdict": verdict, "eligible": gating["eligible"], "k": gating["k"],
-            "conflicts": gating["contradictions"], "unused_reads": bundle["unused_candidate_reads"],
+            **data, "verdict": verdict, "eligible": eligible, "k": gating["k"],
+            "claims": {name: {"k": g["k"], "eligible": g["eligible"], "families": g["families"],
+                              "deficits": g["deficits"], "contradictions": g["contradictions"]}
+                       for name, g in claims.items()},
+            "conflicts": sorted({c for g in claims.values() for c in g["contradictions"]}),
+            "unused_reads": bundle["unused_candidate_reads"],
             "actions": actions, "withheld": bundle["final_action_effect"]["withheld"],
             "casework_error": work.error if work else None, "trace": trace})

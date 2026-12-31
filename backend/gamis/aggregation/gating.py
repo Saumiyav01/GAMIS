@@ -27,6 +27,10 @@ DependencyGraph = Mapping[str, Iterable[str]]   # node -> nodes it was derived f
 
 RECEIPT_EVENT = "collection_receipt"
 
+# Escalation threshold: a claim clears the gate only with k >= 2 independent sources. k = 1 (a single source, or
+# several sources behind one shared dependency) never clears it, so it never triggers a restriction.
+MIN_INDEPENDENT_SOURCES = 2
+
 
 class ClaimType(StrEnum):
     LOGIN = "login"
@@ -201,7 +205,7 @@ class TypedClaim:
 
 @dataclass(frozen=True)
 class GatingPolicy:
-    min_families: int = 2
+    min_families: int = MIN_INDEPENDENT_SOURCES
     withhold_on_counterevidence: bool = True
 
 
