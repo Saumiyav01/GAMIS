@@ -84,5 +84,28 @@
       ]
     },
     "title": "Copied identity alerts versus independent endpoint evidence"
+  },
+  {
+    "decoy_event_ids": [
+      "L-023",
+      "L-024"
+    ],
+    "expect_disputed": false,
+    "expected_evidence_event_ids": [
+      "L-022",
+      "L-025",
+      "L-026",
+      "L-027"
+    ],
+    "id": "ENG-08",
+    "min_independent_families": 2,
+    "request": "Assess whether the impossible-travel login for frank on ws-08 is a genuine incident.",
+    "scope": {
+      "host": "ws-08",
+      "indicators": [
+        "203.0.113.62"
+      ]
+    },
+    "title": "Copied identity alerts with independent, witnessed endpoint evidence"
   }
 ]
