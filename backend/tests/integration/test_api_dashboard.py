@@ -207,3 +207,33 @@ def test_evidence_listing_fails_closed_on_an_integrity_failure(api_client):
     assert failed["integrity"]["status"] != "VERIFIED"
     assert "CORRUPTED_CONTENT" in failed["integrity"]["failure_codes"]
     assert any(r["integrity"]["status"] == "VERIFIED" and r["item"] for r in records.values())
+
+
+def test_polling_does_not_publish_the_internal_partial_checkpoint(api_client, monkeypatch):
+    import threading
+    from app import api
+
+    client, runtime = api_client
+    entered, release = threading.Event(), threading.Event()
+    original = api.after_report
+
+    def pause(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(api, "after_report", pause)
+    response = client.post("/api/missions", json={"objective": DEFAULT_OBJECTIVE, "provider": "mock"})
+    assert response.status_code == 202
+    mission_id = response.json()["mission_id"]
+    try:
+        assert entered.wait(5)
+        assert runtime.mission_store.mission(mission_id)["status"] == "PARTIAL"
+        detail = client.get(f"/api/missions/{mission_id}").json()
+        assert detail["status"] == "RUNNING" and not detail["report_ready"]
+        assert client.get(f"/api/missions/{mission_id}/report").status_code == 409
+        usage = client.get(f"/api/missions/{mission_id}/inference").json()
+        assert usage["attempt_count"] == 0 and usage["reported_tokens"] is None
+    finally:
+        release.set()
+    assert _wait_for_terminal(client, mission_id)["status"] == "COMPLETE"

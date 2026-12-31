@@ -22,7 +22,8 @@ from gamis.authority.verification import AssignmentVerifier
 from gamis.evaluation.loader import load_all
 from gamis.evidence.store import EvidenceStore
 from gamis.gateway import DEFAULT_TOOL_TIMEOUT_SECONDS, GatewayStore, GrantStatusStore, SecureToolGateway
-from gamis.llm.provider import LLMConfiguration, LLMError, LLMProvider, create_provider
+from gamis.llm.provider import LLMConfiguration, LLMError, LLMProvider, OllamaProvider, create_provider
+from gamis.llm.scoped import MissionInference
 from gamis.schemas.assignment import WorkerIdentity
 from gamis.schemas.common import Principal, PrincipalType
 from gamis.schemas.mission import MissionGrant, ScopeEntry
@@ -410,15 +411,26 @@ class LocalRuntime:
                          for role in ROLE_TO_WORKER}
         worker_model = configuration.worker_model if configuration.provider == "ollama" else \
             "gamis-deterministic-mock"
+        inference = None
+        if isinstance(provider_instance, OllamaProvider):
+            def active_seconds() -> float:
+                status = self.grant_status.get(grant.grant_id)
+                if status is None or status.state.value != "ACTIVE":
+                    raise LLMError("signed mission grant is inactive for inference")
+                return (grant.expires_at - self.clock()).total_seconds()
+
+            inference = MissionInference(provider_instance, self.mission_store, grant, active_seconds)
         supervisor = Supervisor(provider=provider_instance, model=supervisor_model,
                                 authority=self.authority, worker_by_role=ROLE_TO_WORKER, clock=self.clock,
                                 provider_name=configuration.provider, worker_model=worker_model,
                                 worker_models=worker_models, action_gateway=self.gateway,
-                                action_signer=self.supervisor_signer)
+                                action_signer=self.supervisor_signer, inference=inference,
+                                evidence_lookup=lambda evidence_id: self.evidence.get_evidence(
+                                    evidence_id, purpose="supervisor consolidation"))
         workers = {
             role: WorkerAgent(worker_id=worker_id, role=role, signer=self.worker_signers[role],
                               gateway=self.gateway, provider=provider_instance, model=worker_models[role],
-                              clock=self.clock, evidence_store=self.evidence,
+                              clock=self.clock, evidence_store=self.evidence, inference=inference,
                               token_budget=lambda assignment, count, g=grant:
                               self.mission_store.reserve_tokens(g.mission_id, assignment, count, g))
             for role, worker_id in ROLE_TO_WORKER.items()
@@ -426,7 +438,8 @@ class LocalRuntime:
         return MissionOrchestrator(
             supervisor=supervisor, workers=workers, store=self.mission_store, clock=self.clock,
             concurrency=self.concurrency,
-            task_timeout_seconds=configuration.timeout_seconds + 30,
+            task_timeout_seconds=(configuration.timeout_seconds + 30 if inference is None else
+                                  configuration.timeout_seconds * (configuration.retries + 1) + 30),
             mission_timeout_seconds=max(600, (configuration.timeout_seconds + 30) * 3),
             checkpoint_context=self._checkpoint_context, checkpoint_callback=self._checkpoint_callback,
             recovery_callback=self._recovery_callback)

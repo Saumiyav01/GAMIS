@@ -1,9 +1,9 @@
 """Strict structured inputs and outputs used at the Supervisor/Worker LLM boundary."""
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from gamis.agents.intelligence_models import EvidenceIntelligenceReport
 from gamis.schemas.common import Confidence, Identifier, LongText, ShortText, StrictModel, require_unique
@@ -31,6 +31,15 @@ class MissionPlan(StrictModel):
                 raise ValueError(f"{task.task_id}: dependencies must refer to earlier tasks")
             known.add(task.task_id)
         return self
+
+
+class LiveMissionTask(MissionTask):
+    depends_on: Annotated[tuple[Identifier, ...], Field(max_length=2)]
+
+
+class LiveMissionPlan(MissionPlan):
+    model_config = ConfigDict(title="MissionPlan")
+    tasks: Annotated[tuple[LiveMissionTask, ...], Field(min_length=3, max_length=3)]
 
 
 class LLMClaim(StrictModel):
@@ -81,6 +90,30 @@ class LLMFinalAssessment(StrictModel):
     missing_information: Annotated[tuple[ShortText, ...], Field(max_length=64)] = ()
     limitations: Annotated[tuple[ShortText, ...], Field(max_length=64)] = ()
     confidence: Confidence
+
+
+class LiveClaimOutput(LLMGeneratedClaim):
+    confidence: Literal[0.25, 0.5, 0.75]
+    statement: ShortText
+    rationale: ShortText
+    supporting_evidence_ids: Annotated[tuple[Identifier, ...], Field(min_length=1, max_length=4)]
+    contradicting_evidence_ids: Annotated[tuple[Identifier, ...], Field(max_length=4)]
+    limitations: Annotated[tuple[ShortText, ...], Field(max_length=2)] = ()
+    missing_information: Annotated[tuple[ShortText, ...], Field(max_length=2)] = ()
+
+    def claim(self) -> LLMGeneratedClaim:
+        return LLMGeneratedClaim(statement=self.statement, confidence=self.confidence,
+            supporting_evidence_ids=self.supporting_evidence_ids,
+            contradicting_evidence_ids=self.contradicting_evidence_ids, rationale=self.rationale)
+
+
+class LiveWorkerOutput(LiveClaimOutput):
+    summary: ShortText
+
+
+class LiveFinalAssessment(LiveClaimOutput):
+    executive_summary: ShortText
+    conclusion: ShortText
 
 
 class WorkerReport(StrictModel):

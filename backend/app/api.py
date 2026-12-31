@@ -170,7 +170,13 @@ def _jsonable(value: Any) -> Any:
 
 def _mission(ctx: APIContext, mission_id: str) -> dict[str, Any]:
     try:
-        return ctx.runtime.mission_store.mission(mission_id)
+        with ctx.lock:
+            mission = ctx.runtime.mission_store.mission(mission_id)
+            job = ctx.jobs.get(mission_id)
+            if job is not None and job.status in {"QUEUED", "RUNNING"}:
+                # The persisted partial report is a recovery checkpoint while the job is active.
+                mission["status"] = job.status
+            return mission
     except KeyError as exc:
         raise HTTPException(status_code=404, detail={"code": "MISSION_NOT_FOUND", "message": str(exc)}) from exc
 
@@ -468,7 +474,14 @@ def get_mission(mission_id: str, request: Request):
         }, progress=counts["progress"], task_count=counts["task_count"],
         completed_tasks=counts["completed_tasks"], evidence_count=counts["evidence_count"],
         receipt_count=counts["receipt_count"], budgets=_budget_summary(ctx, mission), recovery=recovery,
-        report_ready=bool(report.get("evidence_intelligence")))
+        report_ready=mission["status"] not in {"QUEUED", "RUNNING"} and bool(report.get("evidence_intelligence")))
+
+
+@router.get("/api/missions/{mission_id}/inference")
+def get_inference_usage(mission_id: str, request: Request):
+    ctx = context(request)
+    _mission(ctx, mission_id)
+    return ctx.runtime.mission_store.inference_usage(mission_id)
 
 
 @router.get("/api/missions/{mission_id}/job", response_model=JobStatus)
@@ -488,7 +501,7 @@ def get_report(mission_id: str, request: Request):
     ctx = context(request)
     mission = _mission(ctx, mission_id)
     report = _report_dict(mission)
-    if not report or report.get("evidence_intelligence") is None:
+    if mission["status"] in {"QUEUED", "RUNNING"} or not report or report.get("evidence_intelligence") is None:
         raise HTTPException(status_code=409, detail={"code": "REPORT_NOT_READY",
                                                     "message": f"mission is {mission['status']}; final evidence "
                                                                "intelligence report is not ready"})

@@ -13,9 +13,10 @@ from typing import Any, Callable, Mapping
 from gamis.agents.models import InvestigationReport, MissionPlan, MissionTask, WorkerReport
 from gamis.agents.supervisor import Supervisor
 from gamis.agents.workers import WorkerAgent
+from gamis.llm.provider import InferenceAttempt, LLMError, ModelIdentity
 from gamis.schemas.assignment import AgentAssignment
 from gamis.schemas.mission import MissionGrant
-from gamis.schemas.separation import is_source_scoped
+from gamis.schemas.separation import PREMISE_RESOURCE, is_source_scoped
 from gamis.security.digest import canonical_digest
 from gamis.storage.sqlite import append_only_triggers, connect, immediate_transaction
 
@@ -46,6 +47,15 @@ class MissionStore:
                 mission_id TEXT NOT NULL REFERENCES missions(mission_id),
                 worker_id TEXT NOT NULL, tokens INTEGER NOT NULL,
                 PRIMARY KEY(mission_id, worker_id));
+            CREATE TABLE IF NOT EXISTS mission_inference_attempts (
+                call_id TEXT NOT NULL, retry INTEGER NOT NULL,
+                mission_id TEXT NOT NULL REFERENCES missions(mission_id), assignment_id TEXT,
+                agent_id TEXT NOT NULL, stage TEXT NOT NULL, model TEXT NOT NULL,
+                model_digest TEXT, ollama_version TEXT, estimated_prompt_tokens INTEGER NOT NULL,
+                context_tokens INTEGER NOT NULL, output_limit INTEGER NOT NULL,
+                reserved_tokens INTEGER NOT NULL, status TEXT NOT NULL, latency_ms REAL,
+                prompt_tokens INTEGER, completion_tokens INTEGER, PRIMARY KEY(call_id, retry));
+            CREATE INDEX IF NOT EXISTS mission_inference_by_mission ON mission_inference_attempts(mission_id);
             CREATE TABLE IF NOT EXISTS mission_task_retries (
                 mission_id TEXT NOT NULL, task_id TEXT NOT NULL, attempts INTEGER NOT NULL,
                 PRIMARY KEY(mission_id, task_id));
@@ -131,36 +141,106 @@ class MissionStore:
         if count < 0:
             raise ValueError("token reservation cannot be negative")
         with self._lock, immediate_transaction(self._conn):
-            row = self._conn.execute("SELECT tokens FROM mission_budget WHERE mission_id=?",
-                                     (mission_id,)).fetchone()
-            if row is None:
-                raise KeyError(f"unknown mission {mission_id}")
-            spent = row[0]
-            if spent + count > grant.global_resource_limits.max_tokens:
-                raise RuntimeError("mission token budget exhausted")
-            # One task may make a bounded prompt set; this row is its cumulative per-worker allowance.
-            row = self._conn.execute(
-                "SELECT tokens FROM mission_worker_budget WHERE mission_id=? AND assignment_id=?",
-                (mission_id, assignment.assignment_id)).fetchone()
-            spent_by_worker = 0 if row is None else row[0]
-            if spent_by_worker + count > assignment.resource_limits.max_tokens:
+            if count > self._remaining_tokens(grant, assignment):
                 raise RuntimeError("worker or mission token budget exhausted")
-            row = self._conn.execute(
-                "SELECT tokens FROM mission_worker_token_usage WHERE mission_id=? AND worker_id=?",
-                (mission_id, assignment.worker_id)).fetchone()
-            spent_by_identity = 0 if row is None else row[0]
-            if spent_by_identity + count > assignment.resource_limits.max_tokens:
-                raise RuntimeError("worker mission-wide token budget exhausted")
-            self._conn.execute("UPDATE mission_budget SET tokens=tokens+? WHERE mission_id=?",
-                               (count, mission_id))
+            self._change_tokens(mission_id, assignment.assignment_id, assignment.worker_id, count)
+
+    def _remaining_tokens(self, grant: MissionGrant, assignment: AgentAssignment | None) -> int:
+        mission_id = grant.mission_id
+        row = self._conn.execute("SELECT tokens FROM mission_budget WHERE mission_id=?", (mission_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"unknown mission {mission_id}")
+        remaining = grant.global_resource_limits.max_tokens - row[0]
+        if assignment is None:
+            return remaining
+        for table, key, identity in (("mission_worker_budget", "assignment_id", assignment.assignment_id),
+                                     ("mission_worker_token_usage", "worker_id", assignment.worker_id)):
+            row = self._conn.execute(f"SELECT tokens FROM {table} WHERE mission_id=? AND {key}=?",
+                                     (mission_id, identity)).fetchone()
+            remaining = min(remaining, assignment.resource_limits.max_tokens - (0 if row is None else row[0]))
+        return remaining
+
+    def _change_tokens(self, mission_id: str, assignment_id: str | None, agent_id: str, count: int) -> None:
+        self._conn.execute("UPDATE mission_budget SET tokens=tokens+? WHERE mission_id=?", (count, mission_id))
+        if assignment_id is not None:
             self._conn.execute(
                 "INSERT INTO mission_worker_budget VALUES (?, ?, ?) "
                 "ON CONFLICT(mission_id,assignment_id) DO UPDATE SET tokens=tokens+excluded.tokens",
-                (mission_id, assignment.assignment_id, count))
+                (mission_id, assignment_id, count))
             self._conn.execute(
                 "INSERT INTO mission_worker_token_usage VALUES (?, ?, ?) "
                 "ON CONFLICT(mission_id,worker_id) DO UPDATE SET tokens=tokens+excluded.tokens",
-                (mission_id, assignment.worker_id, count))
+                (mission_id, agent_id, count))
+
+    def begin_inference(self, grant: MissionGrant, assignment: AgentAssignment | None, *,
+                        call_id: str, retry: int, stage: str, identity: ModelIdentity,
+                        estimate: int, context: int, output_limit: int) -> int:
+        with self._lock, immediate_transaction(self._conn):
+            row = self._conn.execute("SELECT status,cancel_requested FROM missions WHERE mission_id=?",
+                                     (grant.mission_id,)).fetchone()
+            # During case finalization a durable PARTIAL checkpoint precedes the one governed premise read.
+            premise = (stage == "premise" and assignment is not None and
+                       any(entry.resource_type == PREMISE_RESOURCE for entry in assignment.authorized_scope))
+            active_states = {"RUNNING", "PARTIAL"} if premise else {"RUNNING"}
+            if row is None or row["status"] not in active_states or row["cancel_requested"]:
+                raise LLMError("mission is inactive for inference")
+            available = self._remaining_tokens(grant, assignment)
+            effective_context = min(context, available - output_limit)
+            if effective_context < max(512, estimate + output_limit):
+                raise LLMError("worker or mission inference token budget exhausted")
+            reservation = effective_context + output_limit
+            agent_id = "supervisor-local" if assignment is None else assignment.worker_id
+            assignment_id = None if assignment is None else assignment.assignment_id
+            self._change_tokens(grant.mission_id, assignment_id, agent_id, reservation)
+            self._conn.execute(
+                "INSERT INTO mission_inference_attempts "
+                "(call_id,retry,mission_id,assignment_id,agent_id,stage,model,model_digest,ollama_version,"
+                "estimated_prompt_tokens,context_tokens,output_limit,reserved_tokens,status) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'STARTED')",
+                (call_id, retry, grant.mission_id, assignment_id, agent_id, stage, identity.model, identity.digest,
+                 identity.ollama_version, estimate, effective_context, output_limit, reservation))
+            return effective_context
+
+    def finish_inference(self, call_id: str, retry: int, result: InferenceAttempt) -> None:
+        total = result.total_tokens
+        with self._lock, immediate_transaction(self._conn):
+            row = self._conn.execute("SELECT * FROM mission_inference_attempts WHERE call_id=? AND retry=?",
+                                     (call_id, retry)).fetchone()
+            if row is None or row["status"] != "STARTED":
+                raise LLMError("inference reservation is missing or already settled")
+            exceeded = ((result.prompt_tokens is not None and result.prompt_tokens > row["context_tokens"])
+                        or (result.completion_tokens is not None and result.completion_tokens > row["output_limit"]))
+            if total is not None:
+                self._change_tokens(row["mission_id"], row["assignment_id"], row["agent_id"],
+                                    total - row["reserved_tokens"])
+            self._conn.execute(
+                "UPDATE mission_inference_attempts SET status=?,latency_ms=?,prompt_tokens=?,completion_tokens=? "
+                "WHERE call_id=? AND retry=?", ("USAGE_LIMIT_VIOLATION" if exceeded else result.status,
+                    result.latency_ms, result.prompt_tokens, result.completion_tokens, call_id, retry))
+        if exceeded:
+            raise LLMError("Ollama reported usage beyond its configured limits")
+
+    def inference_usage(self, mission_id: str) -> dict[str, Any]:
+        with self._lock:
+            attempts = [dict(row) for row in self._conn.execute(
+                "SELECT * FROM mission_inference_attempts WHERE mission_id=? ORDER BY rowid", (mission_id,))]
+        for attempt in attempts:
+            prompt, output = attempt["prompt_tokens"], attempt["completion_tokens"]
+            attempt["total_tokens"] = None if prompt is None or output is None else prompt + output
+            attempt["usage_source"] = ("provider_reported" if attempt["total_tokens"] is not None else
+                                       "partially_reported" if prompt is not None or output is not None else
+                                       "unavailable")
+
+        def totals(rows):
+            reported = [row["total_tokens"] for row in rows if row["total_tokens"] is not None]
+            return {"attempt_count": len(rows), "reported_tokens": sum(reported) if reported else None,
+                    "incomplete_usage_attempts": len(rows) - len(reported),
+                    "charged_tokens": sum(row["reserved_tokens"] if row["total_tokens"] is None
+                                          else row["total_tokens"] for row in rows)}
+
+        return {"mission_id": mission_id, **totals(attempts), "agents": {
+            agent_id: totals([row for row in attempts if row["agent_id"] == agent_id])
+            for agent_id in sorted({row["agent_id"] for row in attempts})}, "attempts": attempts}
 
     def increment_retry(self, mission_id: str, task_id: str) -> int:
         with self._lock, immediate_transaction(self._conn):
@@ -571,7 +651,8 @@ class MissionOrchestrator:
                         error = f"{type(exc).__name__}: {exc}"
                         assignment = assignments.get(task.task_id)
                         attempt_count = self.store.retry_count(grant.mission_id, task.task_id)
-                        if self._read_only(assignment) and attempt_count < self.max_task_retries:
+                        if (not isinstance(exc, LLMError) and self._read_only(assignment)
+                                and attempt_count < self.max_task_retries):
                             attempt = self.store.increment_retry(grant.mission_id, task.task_id)
                             self.store.set_task(grant.mission_id, task.task_id, "AUTHORIZED", self.clock(),
                                                 error=error)

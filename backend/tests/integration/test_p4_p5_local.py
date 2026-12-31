@@ -298,7 +298,7 @@ class _FakeOllamaHTTP:
     def __init__(self):
         self.chat_requests = []
 
-    def __call__(self, request, *, timeout):
+    def __call__(self, request, *, timeout, connect_timeout):
         if request.full_url.endswith("/api/tags"):
             return _FakeHTTPResponse({"models": [{"name": name} for name in (
                 "supervisor:latest", "worker:latest", "research:latest", "analysis:latest",
@@ -328,7 +328,7 @@ class _FakeOllamaHTTP:
                 "contradicting_evidence_ids": [],
                 "rationale": "Assessment tied to the listed gateway-collected records.",
             }
-            if response_name == "LLMWorkerOutput":
+            if response_name in {"LLMWorkerOutput", "LiveWorkerOutput"}:
                 role = prompt.split("Role: ", 1)[1].split(".", 1)[0]
                 result = {"summary": f"Model-authored {role} findings.", "claims": [claim],
                           "limitations": ["Synthetic sources only."],
@@ -340,7 +340,11 @@ class _FakeOllamaHTTP:
                     "claims": [claim], "missing_information": ["Real-world impact and attribution"],
                     "limitations": ["Synthetic data."], "confidence": 0.81,
                 }
-        return _FakeHTTPResponse({"message": {"content": json.dumps(result)}})
+        if response_name in {"LiveWorkerOutput", "LiveFinalAssessment"}:
+            result.update(result.pop("claims")[0])
+            result["confidence"] = 0.75
+        return _FakeHTTPResponse({"done": True, "model": payload["model"],
+                                  "message": {"content": json.dumps(result)}})
 
 
 class _FakeHTTPResponse:
@@ -360,7 +364,7 @@ class _FakeHTTPResponse:
 def test_ollama_mode_runs_all_agents_and_persists_governed_receipts(tmp_path, monkeypatch):
     monkeypatch.setenv("GAMIS_ENV", "test")
     fake_ollama = _FakeOllamaHTTP()
-    monkeypatch.setattr("urllib.request.urlopen", fake_ollama)
+    monkeypatch.setattr("gamis.llm.provider._open_ollama", fake_ollama)
     configuration = LLMConfiguration(provider="ollama", endpoint="http://localhost:11434",
                                      supervisor_model="supervisor:latest", worker_model="worker:latest",
                                      research_model="research:latest", analysis_model="analysis:latest",
