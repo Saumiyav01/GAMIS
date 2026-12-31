@@ -11,6 +11,38 @@ The objective is to combine autonomous reasoning with enforceable security bound
 
 ---
 
+## Live demo
+
+**https://saumiyav01.github.io/GAMIS/**
+
+1. **No-login review path.** The link above opens the read-only **Saved Traces** viewer on GitHub Pages. It is a
+   static site that calls no backend and needs no credentials: all six demo scenarios, their signed work orders,
+   evidence graphs, gateway timelines with receipt IDs, and evidence bundles are there immediately.
+2. **Authenticated Live Run path.** The hosted backend at `https://gamis-v4-demo.onrender.com` runs real missions
+   through the governed runtime and requires a login (credentials are not published). It runs on Render's free
+   tier: the first request after it has been idle can take 30 to 60 seconds, state lives in an ephemeral
+   `/tmp/gamis` that is discarded on restart, only the deterministic `mock` provider is allowed, and case actions
+   are disabled in production.
+
+### Dashboard preview
+
+![Saved Traces overview: six scenarios, each showing its status and whether its guardrail held](docs/assets/saved-traces-overview.png)
+
+*Saved Traces, no login: the six scenarios with their outcome and guardrail status, the signed work order and the
+start of the evidence graph for the normal run.*
+
+![Evidence graph for the conflicting-findings scenario: k = 2 but escalation withheld because of change-schedule record L-019](docs/assets/evidence-graph.png)
+
+*Conflicting findings: the forwarded copies collapse into one source, two independent sources give `k = 2`, and the
+change-schedule record `L-019` is preserved as counterevidence, so escalation is withheld.*
+
+![Gateway timeline with one signed receipt per allowed call, and the final evidence bundle](docs/assets/receipts-and-ledger.png)
+
+*Gateway timeline: every request the gateway saw, in order, each allowed call with its signed receipt ID; below
+it, the final evidence bundle with the gated claim, the counterevidence and the reads the planner skipped.*
+
+---
+
 ## 1. The Problem
 
 Autonomous AI agents introduce significant security and reliability challenges:
@@ -29,6 +61,11 @@ GAMIS addresses these challenges through an independent governance architecture 
 ## 2. Core Architecture
 
 GAMIS follows a governance-first architecture.
+
+![GAMIS architecture: the LLM supervisor proposes, the Authority Service signs, every worker tool call passes the Secure Tool Gateway (Allow = I ∧ G ∧ S ∧ B), and the evidence gate requires k ≥ 2 on every claim before any action](docs/assets/gamis-architecture.svg)
+
+<details>
+<summary>Text version of the diagram</summary>
 
 ```text
                  MISSION INITIATOR
@@ -79,6 +116,8 @@ GAMIS follows a governance-first architecture.
                         v
                INVESTIGATION REPORT
 ```
+
+</details>
 
 ### Architectural Components
 
@@ -537,7 +576,7 @@ python -m pip install -e ".\backend[dev]"
 python -m pytest .\backend\tests
 ```
 
-From the repository root, `python -m pytest .\backend\tests -q` runs the full suite (602 tests at the time of
+From the repository root, `python -m pytest .\backend\tests -q` runs the full suite (633 tests at the time of
 writing). Continuous integration (`.github/workflows/ci.yml`) runs `python -m pytest backend/tests -q` on every
 push and pull request to `main` and `feature/evidence-gating`. The TechGenium demo and its JSON traces:
 
@@ -681,8 +720,9 @@ GAMIS is built around five principles:
 
 **GitHub:** https://github.com/Saumiyav01/GAMIS
 
-Contributions, technical feedback and research collaboration are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md)
-and, for vulnerability reports, [SECURITY.md](SECURITY.md).
+Contributions, technical feedback and research collaboration are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md),
+the [Code of Conduct](CODE_OF_CONDUCT.md), [CHANGELOG.md](CHANGELOG.md) and, for vulnerability reports,
+[SECURITY.md](SECURITY.md).
 
 ---
 
@@ -700,11 +740,12 @@ Everything needed to check the claims in this README is in the repository, and n
 - **Browse the saved traces.** The web app on GitHub Pages, https://saumiyav01.github.io/GAMIS/, opens on
   **Saved Traces**: the six demo scenarios exported by `backend/scripts/demo.py`, with work orders, the evidence
   graph, gateway timeline and evidence bundle. It is a static site and calls no API. **Live Run** needs a running
-  backend and, on the hosted demo, a login.
+  backend and, on the hosted demo, a login. See [Live demo](#live-demo) for both paths.
 
 The examples below are real objects produced by this code, abridged only by leaving fields out. They come from a
 local mock run of case ENG-07 and from the saved `06_conflict` trace. All data is synthetic, and the signing keys
-were throwaway local development keys.
+were throwaway local development keys. Where an example is abridged, whole fields are left out and the text says
+which; no signature, key ID or digest is truncated.
 
 ### HTTP API with curl
 
@@ -882,8 +923,10 @@ Complete object:
 ### Evidence bundle
 
 Each worker signs an `EvidenceBundle` linking its claims to evidence items, and each item to the gateway receipt
-it came from. Abridged: one evidence item with part of its content, and a shortened `signature_metadata`. The
-mock worker found no contradicting evidence in this run.
+it came from. Abridged: one evidence item with part of its content, and a shortened `signature_metadata` that
+keeps `algorithm`, `object_type`, `signer_identity`, `payload_digest` and the full `signature` (omitted:
+`signature_version`, `canonicalization`, `key_id`, `key_version`, `signed_at`). The mock worker found no
+contradicting evidence in this run; the next example shows counterevidence.
 
 ```json
 {
@@ -962,6 +1005,8 @@ mock worker found no contradicting evidence in this run.
   "generated_at": "2026-12-31T07:42:15.075671Z"
 }
 ```
+
+### Counterevidence: escalation withheld
 
 The case-level bundle combines the workers' bundles with the deterministic evidence gate. In the saved
 `06_conflict` scenario two independent sources support the login, but a scheduled penetration-test window is

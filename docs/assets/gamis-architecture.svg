@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="720" viewBox="0 0 1000 720" role="img" aria-labelledby="t d">
+  <title id="t">GAMIS architecture: governance outside the LLM</title>
+  <desc id="d">An investigation request goes to the LLM supervisor, which only proposes tasks. The Authority Service signs the mission grant and one assignment per worker. Research, analysis and verification workers send every tool request to the Secure Tool Gateway, which allows a call only when identity, signed grant, scope and budget all hold, and signs a receipt for each execution. Results go to the evidence store; the evidence gate requires k of at least 2 independent sources, computed as a minimum hitting set, on every claim with no unresolved counterevidence before any case action is validated. Receipts and decisions go to the audit ledger.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+    </marker>
+    <style>
+      text { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; fill: #111827; }
+      .h { font-size: 15px; font-weight: 700; }
+      .s { font-size: 12px; fill: #374151; }
+      .m { font-family: Consolas, "SFMono-Regular", Menlo, monospace; font-size: 15px; font-weight: 700; fill: #1e3a8a; }
+      .lbl { font-size: 11.5px; fill: #374151; font-style: italic; }
+      .llm { fill: #fffbeb; stroke: #b45309; stroke-width: 2; }
+      .trust { fill: #eff6ff; stroke: #1d4ed8; stroke-width: 2; }
+      .store { fill: #f3f4f6; stroke: #4b5563; stroke-width: 2; }
+      .flow { stroke: #374151; stroke-width: 1.8; fill: none; marker-end: url(#arrow); }
+      .bad { fill: #b91c1c; font-size: 11.5px; font-weight: 600; }
+    </style>
+  </defs>
+
+  <!-- explicit card background so the diagram reads the same on light and dark GitHub themes -->
+  <rect x="1" y="1" width="998" height="718" rx="16" fill="#ffffff" stroke="#d0d7de" stroke-width="2"/>
+  <text x="30" y="42" class="h" style="font-size:20px">GAMIS: governance outside the LLM</text>
+  <text x="30" y="64" class="s">Models propose and reason. Independent services sign, check and record every step.</text>
+
+  <!-- row A: request, supervisor, authority -->
+  <rect x="30" y="90" width="200" height="70" rx="10" class="store"/>
+  <text x="130" y="119" class="h" text-anchor="middle">Investigation request</text>
+  <text x="130" y="140" class="s" text-anchor="middle">objective · case · host</text>
+
+  <rect x="290" y="90" width="220" height="70" rx="10" class="llm"/>
+  <text x="400" y="119" class="h" text-anchor="middle">LLM Supervisor</text>
+  <text x="400" y="140" class="s" text-anchor="middle">proposes tasks; cannot authorize</text>
+
+  <rect x="570" y="90" width="400" height="70" rx="10" class="trust"/>
+  <text x="770" y="115" class="h" text-anchor="middle">Authority Service</text>
+  <text x="770" y="134" class="s" text-anchor="middle">signs the MissionGrant and one AgentAssignment per worker (Ed25519)</text>
+  <text x="770" y="151" class="s" text-anchor="middle">scope · tools · disjoint sources · 3 calls/worker · 8/case</text>
+
+  <path d="M230,125 L284,125" class="flow"/>
+  <path d="M510,125 L564,125" class="flow"/>
+  <text x="537" y="116" class="lbl" text-anchor="middle">tasks</text>
+
+  <!-- signed assignments bus to the workers -->
+  <path d="M770,160 L770,184 L235,184" stroke="#374151" stroke-width="1.8" fill="none"/>
+  <path d="M235,184 L235,212" class="flow"/>
+  <path d="M515,184 L515,212" class="flow"/>
+  <path d="M795,184 L795,212" class="flow"/>
+  <text x="640" y="178" class="lbl" text-anchor="middle">signed assignments</text>
+
+  <!-- row B: workers -->
+  <rect x="120" y="218" width="230" height="62" rx="10" class="llm"/>
+  <text x="235" y="244" class="h" text-anchor="middle">Research worker</text>
+  <text x="235" y="264" class="s" text-anchor="middle">evidence-reader</text>
+  <rect x="400" y="218" width="230" height="62" rx="10" class="llm"/>
+  <text x="515" y="244" class="h" text-anchor="middle">Analysis worker</text>
+  <text x="515" y="264" class="s" text-anchor="middle">intel-analyst</text>
+  <rect x="680" y="218" width="230" height="62" rx="10" class="llm"/>
+  <text x="795" y="244" class="h" text-anchor="middle">Verification worker</text>
+  <text x="795" y="264" class="s" text-anchor="middle">responder</text>
+
+  <path d="M235,280 L235,324" class="flow"/>
+  <path d="M515,280 L515,324" class="flow"/>
+  <path d="M795,280 L795,324" class="flow"/>
+  <text x="375" y="306" class="lbl" text-anchor="middle">every tool request</text>
+
+  <!-- row C: gateway -->
+  <rect x="120" y="330" width="790" height="104" rx="10" class="trust"/>
+  <text x="515" y="356" class="h" text-anchor="middle">Secure Tool Gateway</text>
+  <text x="515" y="382" class="m" text-anchor="middle">Allow = I ∧ G ∧ S ∧ B</text>
+  <text x="515" y="404" class="s" text-anchor="middle">I: worker identity (Ed25519 credential)   ·   G: signed grant and assignment verify, grant active, not revoked</text>
+  <text x="515" y="422" class="s" text-anchor="middle">S: tool, operation and source inside the signed scope   ·   B: call reserved against worker and case budgets</text>
+
+  <path d="M160,434 L160,494" class="flow"/>
+  <text x="168" y="468" class="lbl">results</text>
+  <path d="M870,434 L870,494" class="flow"/>
+  <text x="862" y="468" class="lbl" text-anchor="end">signed receipts, decisions</text>
+
+  <!-- row D: evidence, gate, action, ledger -->
+  <rect x="30" y="500" width="220" height="74" rx="10" class="store"/>
+  <text x="140" y="527" class="h" text-anchor="middle">Evidence Store</text>
+  <text x="140" y="547" class="s" text-anchor="middle">worker-signed EvidenceBundles</text>
+  <text x="140" y="563" class="s" text-anchor="middle">each item tied to its receipt</text>
+
+  <rect x="290" y="500" width="260" height="74" rx="10" class="trust"/>
+  <text x="420" y="524" class="h" text-anchor="middle">Evidence gate (per claim)</text>
+  <text x="420" y="546" class="m" text-anchor="middle" style="font-size:13.5px">k = min hitting set ≥ 2</text>
+  <text x="420" y="565" class="s" text-anchor="middle">every claim · no unresolved counterevidence</text>
+
+  <rect x="590" y="500" width="210" height="74" rx="10" class="trust"/>
+  <text x="695" y="527" class="h" text-anchor="middle">Action validation</text>
+  <text x="695" y="547" class="s" text-anchor="middle">ACTION grant · review, restrict 15 min</text>
+  <text x="695" y="563" class="s" text-anchor="middle">isolate waits for human approval</text>
+
+  <rect x="840" y="500" width="130" height="74" rx="10" class="store"/>
+  <text x="905" y="527" class="h" text-anchor="middle">Audit ledger</text>
+  <text x="905" y="547" class="s" text-anchor="middle">hash-chained</text>
+  <text x="905" y="563" class="s" text-anchor="middle">events, receipts</text>
+
+  <path d="M250,537 L284,537" class="flow"/>
+  <path d="M550,537 L584,537" class="flow"/>
+  <text x="567" y="528" class="lbl" text-anchor="middle">clears</text>
+  <path d="M800,537 L834,537" class="flow"/>
+  <text x="420" y="596" class="bad" text-anchor="middle">any claim fails → WITHHELD, no action</text>
+
+  <!-- legend -->
+  <line x1="30" y1="622" x2="970" y2="622" stroke="#d0d7de" stroke-width="1"/>
+  <rect x="30" y="642" width="22" height="16" rx="4" class="llm"/>
+  <text x="60" y="655" class="s">LLM reasoning: untrusted, holds no authority</text>
+  <rect x="350" y="642" width="22" height="16" rx="4" class="trust"/>
+  <text x="380" y="655" class="s">Trusted enforcement: signs, checks, gates</text>
+  <rect x="650" y="642" width="22" height="16" rx="4" class="store"/>
+  <text x="680" y="655" class="s">Records and storage</text>
+  <text x="30" y="690" class="s">Case actions are executed through the gateway with their own ACTION grant. The hosted demo runs the mock provider with actions disabled.</text>
+</svg>

@@ -1,6 +1,7 @@
 # Contributing to GAMIS
 
 Thanks for taking a look. GAMIS is a research prototype; issues, reviews and focused pull requests are welcome.
+Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Set up
 
@@ -43,8 +44,9 @@ If you change trace output, regenerate the saved traces with
 1. Branch from `main` (`feature/<short-name>` or `fix/<short-name>`).
 2. Keep each pull request to one change, with tests for new behaviour or a regression test for a fix.
 3. Run the backend tests, and `npm run build` if you touched `frontend/`.
-4. Open the pull request against `main` and describe what changed and how you verified it. CI must pass before
-   merge; pull requests are merged with a merge commit.
+4. Open the pull request against `main` and fill in the pull request template: what changed and how you verified
+   it. CI must pass before merge; pull requests are merged with a merge commit. Add a line to the `Unreleased`
+   section of [CHANGELOG.md](CHANGELOG.md) for user-visible changes.
 
 Please do not commit secrets, populated `.env` files, private keys, SQLite state or anything under `backend/artifacts/`.
 Security-relevant changes (authorization, gateway checks, signing, gating) should explain the threat they address.
