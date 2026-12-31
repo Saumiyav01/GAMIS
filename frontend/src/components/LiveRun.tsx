@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  LIVE_EVENT_KINDS, streamUrl, submitMission, type ActionPolicy, type CaseId, type CompleteData, type LiveEvent,
-  type Provider,
+  AuthRequiredError, LIVE_EVENT_KINDS, getSession, signIn, signOut, streamUrl, submitMission, type ActionPolicy,
+  type CaseId, type CompleteData, type LiveEvent, type Provider,
 } from "../api";
 import { ROLE_LABEL, ROLE_ORDER, clock, shortId } from "../format";
 import type { Baselines } from "../types";
@@ -27,7 +27,97 @@ const CASE_LABEL: Record<CaseId, string> = {
 
 type Phase = "idle" | "submitting" | "streaming" | "done" | "error";
 
+type Auth =
+  | { state: "checking" }
+  | { state: "open" }                                    // the server does not require login (local / dev)
+  | { state: "signed_in" }
+  | { state: "signed_out"; notice?: string }
+  | { state: "unreachable"; message: string };
+
+/** Live Run behind the server's session login. Saved Traces never comes through here, so it needs no login. */
 export function LiveRun({ baselines }: { baselines: Baselines | null }) {
+  const [auth, setAuth] = useState<Auth>({ state: "checking" });
+
+  const refresh = async (notice?: string) => {
+    try {
+      const session = await getSession();
+      if (!session.required) setAuth({ state: "open" });
+      else setAuth(session.authenticated ? { state: "signed_in" } : { state: "signed_out", notice });
+    } catch (exc) {
+      setAuth({ state: "unreachable", message: exc instanceof Error ? exc.message : String(exc) });
+    }
+  };
+  useEffect(() => { void refresh(); }, []);
+
+  if (auth.state === "checking") return <p className="text-sm text-muted">Checking your session...</p>;
+  if (auth.state === "unreachable") {
+    return (
+      <div className="rounded-xl border border-bad bg-surface p-5 text-sm">
+        <p className="font-semibold">Could not reach the GAMIS API.</p>
+        <p className="mt-1 text-muted">{auth.message}</p>
+        <button onClick={() => void refresh()} className="mt-3 rounded-md border border-line px-3 py-1 text-xs hover:border-muted">Try again</button>
+      </div>
+    );
+  }
+  if (auth.state === "signed_out") {
+    return <SignIn notice={auth.notice} onSignedIn={() => setAuth({ state: "signed_in" })} />;
+  }
+  const signOutButton = auth.state === "signed_in" ? (
+    <button type="button" onClick={() => { void signOut().finally(() => setAuth({ state: "signed_out" })); }}
+      className="rounded-md border border-line px-2.5 py-1 text-xs hover:border-muted">
+      Sign out
+    </button>
+  ) : undefined;
+  return <LiveRunner baselines={baselines} accountAction={signOutButton}
+    onAuthLost={(message) => void refresh(message)} />;
+}
+
+function SignIn({ notice, onSignedIn }: { notice?: string; onSignedIn: () => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    setBusy(true); setError(null);
+    try {
+      await signIn(username.trim(), password);
+      setPassword("");
+      onSignedIn();
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-sm">
+      <Panel title="Sign in" subtitle="This server protects live investigations. Saved Traces stays available without signing in.">
+        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (!busy) void submit(); }}>
+          {notice && <p className="rounded-lg bg-sunken px-3 py-2 text-xs">{notice}</p>}
+          <Field label="Username">
+            <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required
+              className="w-full rounded-lg border border-line bg-sunken px-3 py-2 text-sm outline-none focus:border-accent" />
+          </Field>
+          <Field label="Password">
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required
+              className="w-full rounded-lg border border-line bg-sunken px-3 py-2 text-sm outline-none focus:border-accent" />
+          </Field>
+          <button type="submit" disabled={busy || !username.trim() || !password}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+            <Icon name="lock" className="h-3.5 w-3.5" />{busy ? "Signing in..." : "Sign in"}
+          </button>
+          {error && <p role="alert" className="rounded-lg border border-bad px-3 py-2 text-sm">{error}</p>}
+        </form>
+      </Panel>
+    </div>
+  );
+}
+
+function LiveRunner({ baselines, accountAction, onAuthLost }: {
+  baselines: Baselines | null; accountAction?: ReactNode; onAuthLost: (message: string) => void;
+}) {
   const [objective, setObjective] = useState(EXAMPLES[0].objective);
   const [caseId, setCaseId] = useState<CaseId>("ENG-08");
   const [provider, setProvider] = useState<Provider>("mock");
@@ -68,8 +158,13 @@ export function LiveRun({ baselines }: { baselines: Baselines | null }) {
         es.close();   // avoid an automatic reconnect replaying the stream into the same log
         setPhase((p) => (p === "done" ? p : "error"));
         setError((e) => e ?? "The event stream was interrupted. The mission keeps running on the server; run again or check Saved Traces.");
+        // EventSource hides the HTTP status, so ask the server whether the session lapsed (a 401 on /stream).
+        void getSession().then((session) => {
+          if (session.required && !session.authenticated) onAuthLost("Your session has expired. Sign in again to continue.");
+        }).catch(() => { /* keep the stream error shown above */ });
       };
     } catch (exc) {
+      if (exc instanceof AuthRequiredError) { setPhase("idle"); onAuthLost(exc.message); return; }
       setPhase("error");
       setError(exc instanceof Error ? exc.message : String(exc));
     }
@@ -81,7 +176,8 @@ export function LiveRun({ baselines }: { baselines: Baselines | null }) {
   return (
     <div className="space-y-4">
       <div className="grid gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <Panel title="Run an investigation" subtitle="Submits a real mission to the governed runtime and streams every gateway decision as it happens.">
+        <Panel title="Run an investigation" subtitle="Submits a real mission to the governed runtime and streams every gateway decision as it happens."
+          actions={accountAction}>
           <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (!busy) void run(); }}>
             <div>
               <label htmlFor="objective" className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted">Investigation objective</label>

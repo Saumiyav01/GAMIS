@@ -33,6 +33,26 @@ npm run preview    # serve dist/ locally
 ```
 
 `vite.config.ts` uses a relative base (`./`), so `dist/` works at a domain root or under a GitHub Pages project
-path. To point a static deployment's Live Run at a separately hosted API, build with `VITE_API_BASE` set to that
-API's origin (the API must allow the site's origin in `GAMIS_CORS_ORIGINS`). Selected saved scenarios are kept
-in the URL hash, so links such as `#06_conflict` open a specific scenario.
+path. Selected saved scenarios are kept in the URL hash, so links such as `#06_conflict` open a specific scenario.
+
+## Live Run against a login-protected server (Render)
+
+When the server enforces login (`GAMIS_ENV=production`), Live Run first asks `GET /api/auth/session`. If no valid
+session exists it shows a **Sign in** form that posts to `/api/auth/login` (the `GAMIS_DEMO_USERNAME` /
+`GAMIS_DEMO_PASSWORD` configured on the server). The session lives in the server's HttpOnly cookie; the CSRF token
+returned by the server is kept only in memory and re-read from `/api/auth/session` after a reload. Every request
+uses `credentials: "include"`, the stream uses `EventSource(..., { withCredentials: true })`, and mission submission
+sends `X-CSRF-Token`. A **Sign out** button appears beside the run form, and a `401` during a run (an expired
+session) returns to the sign-in form. Saved Traces never calls the API, so it needs no login.
+
+To point a static build at a separately hosted API, set `VITE_API_BASE_URL` (the older `VITE_API_BASE` still works)
+to the API's origin at build time, and list the site's origin in the API's `GAMIS_CORS_ORIGINS`:
+
+```powershell
+$env:VITE_API_BASE_URL = "https://gamis-v4-demo.onrender.com"; npm run build
+```
+
+The GitHub Pages workflow reads the optional repository variable `GAMIS_API_BASE_URL` for this. Leave it unset and
+the Pages site stays a saved-traces-only viewer. A cross-site session cookie (`SameSite=None; Secure`) is required
+for a Pages-hosted Live Run; browsers that block third-party cookies (Safari by default) will keep showing the
+sign-in form there, and Saved Traces is unaffected.

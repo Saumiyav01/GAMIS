@@ -135,3 +135,10 @@ receipts), so a finished mission replays the same ledger-derived events:
 
 Optional query parameter `poll` (0.05 to 5 seconds, default 0.25). The stream sends a keepalive comment every 15
 seconds, ends after `complete`, stops polling when the client disconnects, and closes after 15 minutes at most.
+
+Responses carry `Cache-Control: no-cache` and `X-Accel-Buffering: no`, so reverse proxies such as Render's deliver
+each frame as it is written instead of buffering the stream. When authentication is enabled the stream sits behind
+the same session cookie as every other `/api/*` route: without a valid session it answers `401` with a JSON body
+before the stream opens. Browsers open it with `new EventSource(url, { withCredentials: true })`; a cross-origin
+frontend must be listed in `GAMIS_CORS_ORIGINS`, which makes the API return the exact origin with
+`Access-Control-Allow-Credentials: true`.

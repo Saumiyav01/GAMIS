@@ -39,6 +39,10 @@ jobs:
 
       - name: Build static trace viewer
         run: npm run build
+        env:
+          # Optional repository variable (Settings > Secrets and variables > Actions > Variables), e.g.
+          # https://gamis-v4-demo.onrender.com. Unset leaves the site as a saved-traces-only viewer.
+          VITE_API_BASE_URL: ${{ vars.GAMIS_API_BASE_URL }}
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
