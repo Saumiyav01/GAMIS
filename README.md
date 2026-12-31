@@ -470,8 +470,9 @@ From the repository root in PowerShell, install as above, then:
 
 The API binds to loopback in the command above and is an unauthenticated local development interface; do not
 expose it directly to a network. The prepared Render demonstration adds a password login, signed HttpOnly
-session, request protections, persistent disk, and deterministic mock-only provider while preserving the same
-governed runtime. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for exact deployment steps and limitations.
+session, request protections, and deterministic mock-only provider while preserving the same governed runtime.
+It runs on Render's free tier with ephemeral state in `/tmp/gamis` (keys under `/tmp/gamis/deployment-keys`), so
+missions, receipts and signing keys are discarded whenever the service restarts or sleeps. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for exact deployment steps and limitations.
 Neither runtime exposes browser-triggered adapter calls, authority changes, approval decisions, or synthetic
 scenario simulation. Because no persistent human approval queue or GAMIS-backed evaluation runner exists,
 those dashboard capabilities remain explicitly unsupported. API schemas and route semantics are documented in
@@ -536,7 +537,7 @@ python -m pip install -e ".\backend[dev]"
 python -m pytest .\backend\tests
 ```
 
-From the repository root, `python -m pytest .\backend\tests -q` runs the full suite (571 tests at the time of
+From the repository root, `python -m pytest .\backend\tests -q` runs the full suite (602 tests at the time of
 writing). Continuous integration (`.github/workflows/ci.yml`) runs `python -m pytest backend/tests -q` on every
 push and pull request to `main` and `feature/evidence-gating`. The TechGenium demo and its JSON traces:
 
@@ -680,13 +681,350 @@ GAMIS is built around five principles:
 
 **GitHub:** https://github.com/Saumiyav01/GAMIS
 
-Contributions, technical feedback and research collaboration are welcome.
+Contributions, technical feedback and research collaboration are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md)
+and, for vulnerability reports, [SECURITY.md](SECURITY.md).
+
+---
+
+## 20. Reviewing GAMIS
+
+### For reviewers
+
+Everything needed to check the claims in this README is in the repository, and none of it needs a login:
+
+- **Read the code.** The authorization path is `backend/gamis/authority/` (signed grants and assignments),
+  `backend/gamis/gateway/` (the Secure Tool Gateway and its receipts), `backend/gamis/aggregation/` (the
+  evidence gate and source planner) and `backend/gamis/evidence/` (bundles and integrity checks).
+- **Run the tests.** `python -m pytest .\backend\tests -q` runs the whole suite offline with the mock provider
+  and synthetic data (see [CONTRIBUTING.md](CONTRIBUTING.md)). CI runs the same command on every push to `main`.
+- **Browse the saved traces.** The web app on GitHub Pages, https://saumiyav01.github.io/GAMIS/, opens on
+  **Saved Traces**: the six demo scenarios exported by `backend/scripts/demo.py`, with work orders, the evidence
+  graph, gateway timeline and evidence bundle. It is a static site and calls no API. **Live Run** needs a running
+  backend and, on the hosted demo, a login.
+
+The examples below are real objects produced by this code, abridged only by leaving fields out. They come from a
+local mock run of case ENG-07 and from the saved `06_conflict` trace. All data is synthetic, and the signing keys
+were throwaway local development keys.
+
+### HTTP API with curl
+
+Against a local API started with `.\scripts\start-api.ps1` (unauthenticated loopback mode):
+
+```bash
+curl -s http://127.0.0.1:8000/health
+curl -s http://127.0.0.1:8000/api/auth/session
+```
+
+```json
+{
+  "status": "ok",
+  "service": "GAMIS",
+  "provider": "mock",
+  "provider_endpoint": null,
+  "mock_mode": true,
+  "action_enabled": false,
+  "ledger_id": "gamis-local-audit",
+  "ledger_sequence": 5,
+  "timestamp": "2026-12-31T07:43:02.733384+00:00"
+}
+{"authentication_required": false, "authenticated": true, "csrf_token": ""}
+```
+
+On the hosted demo `/api/auth/session` reports `"authentication_required": true`. Sign in first, keep the session
+cookie and send the returned CSRF token on state-changing requests:
+
+```bash
+curl -s -c jar.txt -H "Content-Type: application/json" \
+     -d '{"username": "gamis-demo", "password": "<GAMIS_DEMO_PASSWORD>"}' \
+     https://<your-service>.onrender.com/api/auth/login          # returns {"authenticated": true, "csrf_token": "..."}
+curl -s -b jar.txt https://<your-service>.onrender.com/api/missions
+```
+
+Routes and schemas: [docs/API.md](docs/API.md).
+
+### Signed work order (agent assignment)
+
+The Authority Service signs each worker's bounded assignment. This one lets the evidence reader make one READ
+call, only against the `edr` source on host `ws-07`. Omitted here: `task_description`, `success_criteria`,
+`tool_call_limits`, `required_evidence` and `stopping_conditions`.
+
+```json
+{
+  "signature_metadata": {
+    "signature_version": 1,
+    "algorithm": "Ed25519",
+    "canonicalization": "RFC8785",
+    "object_type": "gamis.agent_assignment.v1",
+    "key_id": "gk-822b994beca2c48cce2e96d69b4aebdd",
+    "key_version": 1,
+    "signer_identity": {
+      "principal_id": "authority-local",
+      "principal_type": "AUTHORITY_SERVICE"
+    },
+    "signed_at": "2026-12-31T07:42:14.597061Z",
+    "payload_digest": "27078b7d92a283ac51cf3829436d76c6d45a13fdefb19518af20cf63b12a069c",
+    "signature": "rv8yrGzZ4qRj-uBxPz8KY-bCfBXRVPPcKA2QaWVqgIQMrw3IRQXaRaaB6VGnLZiKuTCNFo9XFTe_wEUUMnsdBg"
+  },
+  "assignment_id": "ASG-MIS-a586fa3fa7fe-research",
+  "mission_id": "MIS-a586fa3fa7fe",
+  "grant_id": "GRANT-b41bd7a3921a",
+  "worker_id": "worker-reader-1",
+  "worker_role": "evidence-reader",
+  "task_objective": "Collect relevant synthetic network and authentication event evidence.",
+  "authorized_scope": [
+    {
+      "resource_type": "dataset",
+      "selector": "synthetic-seeds"
+    },
+    {
+      "resource_type": "host",
+      "selector": "ws-07"
+    },
+    {
+      "resource_type": "indicator",
+      "selector": "203.0.113.61"
+    },
+    {
+      "resource_type": "source",
+      "selector": "evidence-reader:edr"
+    }
+  ],
+  "permitted_tools": [
+    "intel_lookup",
+    "log_search"
+  ],
+  "permitted_operations": [
+    {
+      "tool_id": "log_search",
+      "operation_id": "search",
+      "permission_class": "READ"
+    },
+    {
+      "tool_id": "intel_lookup",
+      "operation_id": "lookup",
+      "permission_class": "READ"
+    }
+  ],
+  "forbidden_actions": [
+    "case_action",
+    "all ACTION operations"
+  ],
+  "permission_class": "READ",
+  "resource_limits": {
+    "max_tool_calls": 1,
+    "max_wall_clock_seconds": 600,
+    "max_tokens": 8000,
+    "max_cost_units": 20,
+    "max_evidence_bytes": 100000
+  },
+  "issued_at": "2026-12-31T07:42:14.597061Z",
+  "expires_at": "2026-12-31T08:12:14.597061Z",
+  "policy_version": {
+    "policy_id": "gamis-sample-policy",
+    "version": "1.0.0",
+    "policy_digest": null
+  }
+}
+```
+
+### Gateway-signed execution receipt
+
+The Secure Tool Gateway signs a receipt for every execution. It binds the request, arguments and result by
+digest. A receipt proves that a call happened and what it returned, not that any interpretation of it is true.
+Complete object:
+
+```json
+{
+  "signature_metadata": {
+    "signature_version": 1,
+    "algorithm": "Ed25519",
+    "canonicalization": "RFC8785",
+    "object_type": "gamis.tool_receipt.v1",
+    "key_id": "gk-3c7935ede6dd0227ac146407639090a8",
+    "key_version": 1,
+    "signer_identity": {
+      "principal_id": "gateway-local",
+      "principal_type": "TOOL_GATEWAY"
+    },
+    "signed_at": "2026-12-31T07:42:14.808965Z",
+    "payload_digest": "3b738f548550036c20e45402c1ce6f75a6b8ce114b29f26961d8e11a3497cbcb",
+    "signature": "vlQXtZnJjSJR6vk3W5fuwKuh8HGa_tVlTzv273IcyyNeXNp22IMVEx95tWLi2Id7TB6fUkJDMnMb0bHVLs_ECQ"
+  },
+  "receipt_id": "receipt-c380c419ac424adcac64b3f622df12a5",
+  "request_id": "REQ-0d878273d5c348519bc0be3644c5c669",
+  "request_digest": "e5c4719b94fa7ce35268f15e3dbcd46f4990d318bea836d578f161a35cf0c02f",
+  "mission_id": "MIS-a586fa3fa7fe",
+  "assignment_id": "ASG-MIS-a586fa3fa7fe-research",
+  "worker_id": "worker-reader-1",
+  "tool_id": "log_search",
+  "tool_version": "1.0.0",
+  "operation_id": "search",
+  "permission_class": "READ",
+  "arguments_digest": "d98ad720d0e0e34f24aa5f9f0e6ea85f8206e2bd2e531ddaa12ff6e63f9f345a",
+  "result_digest": "918863a9707d226cbe1a640e01b45e4066cf169f2d5389b60d8f369a1600c78b",
+  "execution_status": "SUCCEEDED",
+  "error_code": null,
+  "started_at": "2026-12-31T07:42:14.801979Z",
+  "completed_at": "2026-12-31T07:42:14.808965Z",
+  "correlation_id": "CORR-MIS-a586fa3fa7fe",
+  "gateway_identity": {
+    "principal_id": "gateway-local",
+    "principal_type": "TOOL_GATEWAY"
+  },
+  "policy_version": {
+    "policy_id": "gamis-sample-policy",
+    "version": "1.0.0",
+    "policy_digest": null
+  }
+}
+```
+
+### Evidence bundle
+
+Each worker signs an `EvidenceBundle` linking its claims to evidence items, and each item to the gateway receipt
+it came from. Abridged: one evidence item with part of its content, and a shortened `signature_metadata`. The
+mock worker found no contradicting evidence in this run.
+
+```json
+{
+  "signature_metadata": {
+    "algorithm": "Ed25519",
+    "object_type": "gamis.evidence_bundle.v1",
+    "signer_identity": {
+      "principal_id": "worker-intel-1",
+      "principal_type": "WORKER"
+    },
+    "payload_digest": "0242db17a7b42d01e1a13bcc984f8fd5855b1f4893d27ba087cd4efb78d9acdb",
+    "signature": "Drxurg4c6f2se23t84OqDs9dpt4yggrOysAke5JxsCufwr7DBC_FOsuUes-4aw3DR2X28fjgqLsxMM36bmwvBg"
+  },
+  "evidence_bundle_id": "BND-MIS-a586fa3fa7fe-analysis",
+  "mission_id": "MIS-a586fa3fa7fe",
+  "assignment_id": "ASG-MIS-a586fa3fa7fe-analysis",
+  "worker_id": "worker-intel-1",
+  "claims": [
+    {
+      "claim_id": "CLM-1",
+      "statement": "Repeated failed logins followed by a successful login from the same source are suspicious.",
+      "supporting_evidence_ids": [
+        "EV-MIS-a586fa3fa7fe-worker-intel-1-receipt-dd3d7c05974e4ed8b66670eb135920b6-L-015"
+      ],
+      "contradicting_evidence_ids": [],
+      "confidence": 0.75,
+      "rationale": "Deterministic mock assessment of synthetic evidence.",
+      "disputed": false
+    }
+  ],
+  "evidence_items": [
+    {
+      "evidence_id": "EV-MIS-a586fa3fa7fe-worker-intel-1-receipt-dd3d7c05974e4ed8b66670eb135920b6-L-015",
+      "source": "log_search",
+      "source_type": "TOOL_RESULT",
+      "source_record_id": "L-015",
+      "content": {
+        "id": "L-015",
+        "event_type": "login_anomaly",
+        "source": "idp",
+        "depends_on": [],
+        "host": "ws-07",
+        "user": "erin",
+        "message": "Impossible-travel login for erin"
+      },
+      "integrity_digest": "17ea49cc9075020d4ff38a6ab40b661bf7adcc3f289a7257416a6fa351b623ad",
+      "receipt_id": "receipt-dd3d7c05974e4ed8b66670eb135920b6"
+    }
+  ],
+  "supporting_evidence": [
+    "EV-MIS-a586fa3fa7fe-worker-intel-1-receipt-dd3d7c05974e4ed8b66670eb135920b6-L-015"
+  ],
+  "contradicting_evidence": [],
+  "assumptions": [
+    "Only synthetic source data was available."
+  ],
+  "confidence": 0.75,
+  "referenced_tool_receipts": [
+    "receipt-dd3d7c05974e4ed8b66670eb135920b6"
+  ],
+  "tool_call_history": [
+    {
+      "sequence_number": 0,
+      "request_id": "REQ-a6e700fd578f4cce907ec448550a008f",
+      "receipt_id": "receipt-dd3d7c05974e4ed8b66670eb135920b6",
+      "tool_id": "log_search",
+      "operation_id": "search",
+      "execution_status": "SUCCEEDED",
+      "requested_at": "2026-12-31T07:42:15.012276Z"
+    }
+  ],
+  "completion_status": "complete",
+  "limitations": [
+    "Only synthetic log and intelligence sources are available."
+  ],
+  "generated_at": "2026-12-31T07:42:15.075671Z"
+}
+```
+
+The case-level bundle combines the workers' bundles with the deterministic evidence gate. In the saved
+`06_conflict` scenario two independent sources support the login, but a scheduled penetration-test window is
+preserved as counterevidence, so escalation is withheld (abridged):
+
+```json
+{
+  "mission_status": "COMPLETE",
+  "receipt_ids": [
+    "receipt-3f093ce9a419433994186c80a296f829",
+    "receipt-a7b496d3e4704302b960554f9d83c618",
+    "receipt-bb8be3dfbe1740d1a2452a1c7fec50a2",
+    "receipt-cb0ef568cf1d4947867f0117a382038c"
+  ],
+  "gated_claim": {
+    "claim": {
+      "claim_id": "C1",
+      "claim_type": "login",
+      "subject": "erin@ws-07",
+      "supporting_record_ids": [
+        "L-018",
+        "L-015"
+      ],
+      "contradicting_record_ids": [
+        "L-019"
+      ]
+    },
+    "k": 2,
+    "eligible": false,
+    "families": [
+      "edr",
+      "idp"
+    ],
+    "deficits": [
+      "unresolved_counterevidence"
+    ],
+    "contradictions": [
+      "L-019"
+    ],
+    "unwitnessed_families": []
+  },
+  "counterevidence": [
+    "L-019"
+  ],
+  "disagreements": [
+    {
+      "record_id": "L-019",
+      "kind": "change_schedule_covers_activity",
+      "resolution": "preserved; escalation withheld"
+    }
+  ],
+  "final_action_effect": {
+    "actions": [],
+    "withheld": "CHG-4471 penetration-test window covers the login"
+  }
+}
+```
 
 ---
 
 ## License
 
-No license has been specified yet. All rights are reserved by default unless a license is added to this repository.
+GAMIS is released under the [MIT License](LICENSE). Copyright (c) 2026 Saumiya Varalakshmi E.
 
 ---
 
