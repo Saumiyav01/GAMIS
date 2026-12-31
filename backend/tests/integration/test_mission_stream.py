@@ -66,12 +66,14 @@ def test_clean_case_auto_restrict_streams_in_order(client):
     assert kinds[0] == "grant_issued" and kinds[-1] == "complete" and kinds.count("complete") == 1
     grant = frames[0]["data"]
     assert grant["caps"] == {"worker": 3, "case": 8} and grant["host"] == "ws-08"
-    assert set(grant["role_sources"]["responder"]) == {"chg", "ckpt"}
+    assert set(grant["role_sources"]["responder"]) == {"chg", "ckpt", "intel"}   # + scoped indicator enrichment
     flat = [s for sources in grant["role_sources"].values() for s in sources]
     assert len(flat) == len(set(flat))                                       # disjoint sources
 
     calls = [f for f in frames if f["event"] == "tool_call" and f["data"]["role"] != "supervisor"]
-    assert calls and all(c["data"]["tool"] == "log_search" for c in calls)   # workers only read
+    assert calls and all(c["data"]["tool"] in {"log_search", "intel_lookup"} for c in calls)   # workers only read
+    intel = [c for c in calls if c["data"]["tool"] == "intel_lookup"]
+    assert intel and {c["data"]["role"] for c in intel} == {"responder"}
     assert all(f["data"]["role"] == "supervisor" for f in frames
                if f["event"] == "tool_call" and f["data"]["tool"] == "case_action")
     actions = {f["data"]["action"]: f for f in frames if f["event"] == "action"}

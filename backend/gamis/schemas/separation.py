@@ -12,6 +12,10 @@ from typing import Iterable, Mapping, Sequence
 from gamis.schemas.mission import ScopeEntry
 
 SOURCE_RESOURCE = "source"
+# Reserved split entry for the indicator-enrichment read: one ``intel_lookup`` on the case's signed indicator.
+# It is planned, role-scoped, disjoint and budgeted exactly like a log source, and the gateway refuses
+# ``intel_lookup`` in a source-scoped assignment whose role was not given it.
+INTEL_SOURCE = "intel"
 WORKER_TOOL_CALL_CAP = 3   # hard cap per worker
 CASE_TOOL_CALL_CAP = 8     # hard cap per case (mission-wide)
 

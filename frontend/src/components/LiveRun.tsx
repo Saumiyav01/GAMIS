@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AuthRequiredError, LIVE_EVENT_KINDS, getSession, signIn, signOut, streamUrl, submitMission, type ActionPolicy,
+  AuthRequiredError, LIVE_EVENT_KINDS, getHealth, getSession, signIn, signOut, streamUrl, submitMission, type ActionPolicy,
   type CaseId, type CompleteData, type LiveEvent, type Provider,
 } from "../api";
 import { ROLE_LABEL, ROLE_ORDER, clock, shortId } from "../format";
@@ -37,6 +37,8 @@ type Auth =
 /** Live Run behind the server's session login. Saved Traces never comes through here, so it needs no login. */
 export function LiveRun({ baselines }: { baselines: Baselines | null }) {
   const [auth, setAuth] = useState<Auth>({ state: "checking" });
+  const [ephemeral, setEphemeral] = useState(false);
+  useEffect(() => { void getHealth().then((h) => setEphemeral(h?.storage === "ephemeral")); }, []);
 
   const refresh = async (notice?: string) => {
     try {
@@ -68,7 +70,7 @@ export function LiveRun({ baselines }: { baselines: Baselines | null }) {
       Sign out
     </button>
   ) : undefined;
-  return <LiveRunner baselines={baselines} accountAction={signOutButton}
+  return <LiveRunner baselines={baselines} accountAction={signOutButton} ephemeral={ephemeral}
     onAuthLost={(message) => void refresh(message)} />;
 }
 
@@ -115,8 +117,8 @@ function SignIn({ notice, onSignedIn }: { notice?: string; onSignedIn: () => voi
   );
 }
 
-function LiveRunner({ baselines, accountAction, onAuthLost }: {
-  baselines: Baselines | null; accountAction?: ReactNode; onAuthLost: (message: string) => void;
+function LiveRunner({ baselines, accountAction, ephemeral, onAuthLost }: {
+  baselines: Baselines | null; accountAction?: ReactNode; ephemeral: boolean; onAuthLost: (message: string) => void;
 }) {
   const [objective, setObjective] = useState(EXAMPLES[0].objective);
   const [caseId, setCaseId] = useState<CaseId>("ENG-08");
@@ -178,6 +180,11 @@ function LiveRunner({ baselines, accountAction, onAuthLost }: {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <Panel title="Run an investigation" subtitle="Submits a real mission to the governed runtime and streams every gateway decision as it happens."
           actions={accountAction}>
+          {ephemeral && (
+            <p className="mb-3 flex items-center gap-1.5 text-xs text-muted" title="Free-tier hosting: missions, receipts and keys are discarded when the server restarts, redeploys or sleeps.">
+              <Icon name="clock" className="h-3.5 w-3.5" />Ephemeral demo storage — resets on restart
+            </p>
+          )}
           <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (!busy) void run(); }}>
             <div>
               <label htmlFor="objective" className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted">Investigation objective</label>

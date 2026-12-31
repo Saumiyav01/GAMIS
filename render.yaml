@@ -1,3 +1,14 @@
+# GAMIS hosted demo on Render's FREE tier.
+#
+# EPHEMERAL DEMO STORAGE: the free tier has no persistent disk. GAMIS_HOME=/tmp/gamis (missions, receipts, audit
+# ledger, Authority worker directory and issuance ledger, deployment signing keys) is wiped on every restart,
+# redeploy and idle spin-down (~15 minutes without traffic). Use it as a disposable showcase, not an audit record.
+#
+# Durable alternative (paid plan): set `plan` to a paid instance, add
+#   disk: { name: gamis-persistent-data, mountPath: /var/data, sizeGB: 1 }
+# and point GAMIS_HOME at /var/data/gamis and GAMIS_PRODUCTION_KEY_DIR at /var/data/gamis/deployment-keys.
+# GAMIS_ENV=production always disables simulated case actions, whatever GAMIS_ACTION_ENABLED says.
+
 services:
   - type: web
     name: gamis-v4-demo
@@ -15,6 +26,8 @@ services:
         value: production
       - key: GAMIS_HOME
         value: /tmp/gamis
+      - key: GAMIS_STORAGE
+        value: ephemeral
       - key: GAMIS_PRODUCTION_KEY_DIR
         value: /tmp/gamis/deployment-keys
       - key: GAMIS_PRODUCTION_KEY_PASSWORD

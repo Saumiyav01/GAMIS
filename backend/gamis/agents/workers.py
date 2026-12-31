@@ -15,7 +15,7 @@ from gamis.schemas.assignment import AgentAssignment
 from gamis.schemas.common import CompletionStatus, Principal, SourceType
 from gamis.schemas.evidence import Claim, EvidenceBundle, EvidenceItem, ProvenanceRecord, ToolCallRecord
 from gamis.schemas.mission import MissionGrant
-from gamis.schemas.separation import is_source_scoped, permitted_sources
+from gamis.schemas.separation import INTEL_SOURCE, is_source_scoped, permitted_sources
 from gamis.schemas.tools import ToolRequest
 from gamis.security.digest import canonical_digest
 from gamis.security.keys import Signer
@@ -61,10 +61,16 @@ class WorkerAgent:
             scoped_sources = permitted_sources(assignment.authorized_scope, self.role)
             is_followup = task.task_id == "followup-verification-gap"
             if is_source_scoped(assignment.authorized_scope):
-                # Source-separated mode: one search per assigned source, nothing else. The gateway independently
-                # denies any source outside this role's set.
+                # Source-separated mode: one read per assigned source, nothing else. The reserved INTEL_SOURCE is
+                # one intel_lookup on the signed indicator. The gateway independently denies anything outside this
+                # role's set.
                 for source in scoped_sources:
                     self._check_active(cancellation, deadline)
+                    if source == INTEL_SOURCE:
+                        intel = self._call_tool(assignment, grant, "intel_lookup", "lookup", {"indicator": indicator})
+                        self._collect(intel, "intel_lookup", assignment, receipts, receipt_ids, evidence_ids,
+                                      source_record_ids, results, "records")
+                        continue
                     result = self._call_tool(assignment, grant, "log_search", "search",
                                              {"host": host, "limit": 100, "source": source})
                     self._collect(result, "log_search", assignment, receipts, receipt_ids, evidence_ids,

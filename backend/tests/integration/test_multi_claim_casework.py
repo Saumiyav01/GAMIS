@@ -106,7 +106,9 @@ def test_prepare_plans_every_applicable_claim_within_one_budget(case_id):
     assert set(case.plans) == set(case.claims) == set(applicable_claims(CASES[case_id].host, SEED))
     reads = [s for p in case.plans.values() for s in p.reads]
     assert len(reads) == len(set(reads)) <= 8                  # each source planned once, case cap respected
-    assert sorted(s for srcs in case.sources_by_role.values() for s in srcs) == sorted(reads)
+    # every planned read, plus the Verification role's scoped intel_lookup enrichment read
+    assert sorted(s for srcs in case.sources_by_role.values() for s in srcs) == sorted([*reads, "intel"])
+    assert "intel" in case.sources_by_role["responder"]
     assert all(p.target == MIN_INDEPENDENT_SOURCES for p in case.plans.values())
 
 
@@ -171,6 +173,7 @@ def test_live_run_gates_login_and_program_on_eng07(client):
                                 "and k=0 < 2 required (insufficient_independent_families, "
                                 "missing_acquisition_witness)")
     assert set(done["trace"]["evidence_bundle"]["gated_claims"]) == {"login", "program"}
+    assert [e["verdict"] for e in done["enrichment"]] == ["benign"]          # CHG-4471 test vendor egress
 
 
 def test_live_run_on_eng08_gates_only_login_and_still_escalates(client):
@@ -178,3 +181,6 @@ def test_live_run_on_eng08_gates_only_login_and_still_escalates(client):
     assert set(done["claims"]) == {"login"}
     assert done["claims"]["login"]["k"] == 2 and done["eligible"] is True
     assert done["verdict"] == "ESCALATED"
+    # the scoped intel_lookup enrichment is reported beside the gate (it never changes k)
+    assert [(e["indicator"], e["verdict"]) for e in done["enrichment"]] == [("203.0.113.62", "malicious")]
+    assert done["enrichment"][0]["receipt_id"].startswith("receipt-")

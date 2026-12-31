@@ -188,6 +188,9 @@ class MissionStream:
         claims = work.claims if work and work.claims else {gating["claim"]["claim_type"] if gating.get("claim")
                                                            else "login": gating}
         bundle["gated_claims"] = claims          # every gated claim; gated_claim stays the primary one
+        enrichment = work.enrichment if work else traces.intel_enrichment(self.rt, self.mission_id)
+        if enrichment:
+            bundle["enrichment"] = enrichment
         eligible = work.eligible if work else gating["eligible"]
         within = {"within_case_cap": usage["case_calls"] <= CASE_TOOL_CALL_CAP,
                   "within_worker_cap": all(w["calls"] <= WORKER_TOOL_CALL_CAP for w in usage["per_worker"]
@@ -206,6 +209,7 @@ class MissionStream:
                               "deficits": g["deficits"], "contradictions": g["contradictions"]}
                        for name, g in claims.items()},
             "conflicts": sorted({c for g in claims.values() for c in g["contradictions"]}),
+            "enrichment": enrichment,
             "unused_reads": bundle["unused_candidate_reads"],
             "actions": actions, "withheld": bundle["final_action_effect"]["withheld"],
             "casework_error": work.error if work else None, "trace": trace})

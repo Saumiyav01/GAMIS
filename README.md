@@ -20,9 +20,17 @@ The objective is to combine autonomous reasoning with enforceable security bound
    evidence graphs, gateway timelines with receipt IDs, and evidence bundles are there immediately.
 2. **Authenticated Live Run path.** The hosted backend at `https://gamis-v4-demo.onrender.com` runs real missions
    through the governed runtime and requires a login (credentials are not published). It runs on Render's free
-   tier: the first request after it has been idle can take 30 to 60 seconds, state lives in an ephemeral
-   `/tmp/gamis` that is discarded on restart, only the deterministic `mock` provider is allowed, and case actions
-   are disabled in production.
+   tier: the first request after it has been idle can take 30 to 60 seconds, only the deterministic `mock`
+   provider is allowed, and case actions are disabled in production.
+
+> **Ephemeral demo storage.** The hosted demo keeps all state in `/tmp/gamis`, which Render's free tier wipes on
+> every restart, redeploy and idle spin-down (after about 15 minutes without traffic): missions, receipts, the audit
+> ledger and signing keys start fresh each time. For a durable audit history run GAMIS locally (state in `~/.gamis`
+> or `GAMIS_HOME`), or on a paid Render instance with a persistent disk; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+To see an **allowed** governed action end to end (signed receipt, 15-minute expiry, idempotent replay and a
+`STALE_VERSION` refusal), run the local sandbox `python backend/scripts/demo_action_lifecycle.py`, or read its
+checked-in output in [docs/ACTION_LIFECYCLE.md](docs/ACTION_LIFECYCLE.md).
 
 ### Dashboard preview
 
@@ -522,8 +530,10 @@ those dashboard capabilities remain explicitly unsupported. API schemas and rout
 - Worker tool calls are authenticated with Ed25519 credentials and checked against signed grants and
   assignments, including scope, expiry, revocation, tool registry integrity, operation permission, strict
   arguments, and persistent worker/mission budgets.
-- READ and ACTION permissions are independent. ACTION requires an explicit approval provider and a stable
-  idempotency key. The sample ACTION tool is disabled; the demo issues READ-only assignments.
+- READ and ACTION permissions are independent. Workers only ever hold READ assignments. The supervisor's
+  simulated `case_action` needs a separate 15-minute ACTION grant, a stable idempotency key and the current case
+  version; `isolate` also needs human approval. It is enabled for local runs and the sandbox lifecycle demo, and
+  always disabled when `GAMIS_ENV=production` (the hosted demo).
 - An uncertain ACTION is never retried. It remains `UNCERTAIN` until a trusted operator provides a
   reconciliation reference; reconciliation does not redispatch it.
 - The demo uses synthetic, in-memory tool adapters. It is not a production connector and has no real external
@@ -531,9 +541,10 @@ those dashboard capabilities remain explicitly unsupported. API schemas and rout
 - Local development Ed25519 keys are persisted outside the source tree as unencrypted PEM files and are **not
   production key management**. The hosted demo has a separate encrypted on-disk key store, but no HSM/KMS
   integration; neither key store is suitable for real-world production authorization.
-- Mission status, gateway budgets/idempotency/actions, evidence, reports, and audit records persist in local
-  SQLite. P3's assignment issuance ledger and worker directory remain in-memory; each CLI mission obtains a
-  new grant, and the Gateway independently checks the persistent revocation status for every call.
+- Mission status, gateway budgets/idempotency/actions, evidence, reports, audit records, the Authority's worker
+  directory and its assignment issuance ledger persist in local SQLite (`authority.db` holds the last two). A
+  disabled or revoked worker, a revoked assignment and the cumulative per-grant budgets survive restarts, and the
+  Gateway refuses a revoked assignment even while its signature is still valid.
 - Token budgets use prompt-size estimates because Ollama token accounting is not exposed by the common
   provider interface. Model inference cost is not billed or measured. No production guarantee is implied.
 - The mock provider verifies orchestration and security wiring, not LLM quality. Ollama model quality and
@@ -562,9 +573,8 @@ those dashboard capabilities remain explicitly unsupported. API schemas and rout
   be safely authorized again remains partial.
 - The synthetic demo grants READ only and disables ACTION, so it has no outstanding human approval to restore.
   Protected ACTION approvals remain request-bound and must be revalidated for each dispatch; approval tokens are
-  never replayed during recovery. The assignment issuance ledger and worker directory remain in-memory services;
-  persisted signed assignments are cryptographically checked and restored to the Authority's accounting ledger
-  during an authorized resume.
+  never replayed during recovery. The assignment issuance ledger and worker directory are durable (SQLite); on an
+  authorized resume, persisted signed assignments are re-verified and any not yet in the ledger are recorded.
 
 See [Implementation status](docs/IMPLEMENTATION_STATUS.md), [Architecture](docs/ARCHITECTURE.md), and
 [Roadmap](docs/ROADMAP.md).
@@ -606,9 +616,9 @@ simulated actions and tool reliability controls on top of the governed runtime.
 
 | Tool | Permission | Who may call it | Purpose |
 |---|---|---|---|
-| `log_search` | READ | Workers, only for the sources assigned to their role | Search synthetic log records, filtered by `source` |
-| `intel_lookup` | READ | Workers (legacy unscoped missions) | Look up an indicator in synthetic intelligence |
-| `case_action` | ACTION | **Supervisor only**, through the gateway's `execute_action` | Simulated case write: `review`, `restrict`, `isolate` |
+| `log_search` | Scoped READ | Workers, only for the sources assigned to their role | Collect incident logs and observations, filtered by `source` |
+| `intel_lookup` | Scoped READ | The role assigned the `intel` read (the Verification worker in planned cases) | Enrich the case indicator or find counterevidence, through the same gateway, budgets and signed receipts. Reported beside the evidence gate; never counts toward `k` |
+| `case_action` | Scoped WRITE | **Supervisor only**, through the gateway's `execute_action` | Simulated, version-fenced, idempotent case write: `review`, `restrict`, `isolate`. Shown in the local [action lifecycle sandbox](docs/ACTION_LIFECYCLE.md); disabled on the public Render demo |
 
 A worker that calls `case_action` is denied and audited (`ACTION_ROLE_DENIED`) before any registry, adapter or
 sink work happens.

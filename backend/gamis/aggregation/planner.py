@@ -18,9 +18,10 @@ from typing import Iterable, Mapping
 
 from gamis.aggregation.gating import (MIN_INDEPENDENT_SOURCES, SUPPORTING_EVENTS, ClaimType, EvidenceRecord,
                                       dependency_graph, minimum_hitting_set)
-from gamis.schemas.separation import CASE_TOOL_CALL_CAP, validate_source_split
+from gamis.schemas.separation import CASE_TOOL_CALL_CAP, INTEL_SOURCE, WORKER_TOOL_CALL_CAP, validate_source_split
 
 SCHEDULE_EVENT = "change_scheduled"
+ACTION_CALL_RESERVE = 2      # case calls kept free for the supervisor's review + restrict
 ROLE_READER, ROLE_ANALYST, ROLE_VERIFIER = "evidence-reader", "intel-analyst", "responder"
 
 
@@ -182,3 +183,24 @@ def distribute_to_roles(reads: Iterable[str], catalog: Mapping[str, SourceInfo])
     result = {role: tuple(sources) for role, sources in split.items() if sources}
     validate_source_split(result, (ROLE_READER, ROLE_ANALYST, ROLE_VERIFIER))
     return result
+
+
+def with_indicator_enrichment(split: Mapping[str, Iterable[str]]) -> dict[str, tuple[str, ...]]:
+    """Give the Verification role the scoped ``intel_lookup`` read (``INTEL_SOURCE``) when budgets allow.
+
+    The enrichment read checks the case indicator against threat intelligence through the same gateway, budgets and
+    signed receipts as every log read. It is only added while the role stays under the 3-call worker cap and the case
+    keeps ``ACTION_CALL_RESERVE`` calls free under the 8-call case cap; otherwise the split is returned unchanged.
+    Enrichment is reported beside the evidence gate and never counts toward k."""
+    out = {role: tuple(sources) for role, sources in split.items()}
+    if any(INTEL_SOURCE in sources for sources in out.values()):
+        return out
+    current = out.get(ROLE_VERIFIER, ())
+    total = sum(len(sources) for sources in out.values())
+    # Only alongside at least one log source, so the role never depends on intel returning a record.
+    if (not current or len(current) >= WORKER_TOOL_CALL_CAP
+            or total + 1 > CASE_TOOL_CALL_CAP - ACTION_CALL_RESERVE):
+        return out
+    out[ROLE_VERIFIER] = (*current, INTEL_SOURCE)
+    validate_source_split(out, (ROLE_READER, ROLE_ANALYST, ROLE_VERIFIER))
+    return out

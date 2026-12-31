@@ -7,7 +7,7 @@ _Last updated: GAMIS V4 P0-P7 local synthetic implementation._
 | P0 | **Complete** — synthetic datasets, mock tools, failure injection, and evaluation harness. The frontend remains an unbuilt shell. |
 | P1 | **Complete** — strict schemas, canonicalization, Ed25519 signatures, key/trust handling, Authority Service, registry, and assignment verification. |
 | P2 | **Complete** — append-only SQLite audit ledger, signed checkpoints, content-addressed evidence store, sanitization, and read-only verification CLI. |
-| P3 | **Implemented** — signed grant/assignment issuance and verification, worker directory, revocation/status components, and permission/budget policy. P3 issuance ledger and worker directory remain in-memory. |
+| P3 | **Implemented** — signed grant/assignment issuance and verification, worker directory, revocation/status components, and permission/budget policy. The worker directory and assignment issuance ledger are durable in SQLite (`authority.db`): worker status, revoked assignments and cumulative grant budgets survive restarts. |
 | P4 | **Implemented** — mandatory local Secure Tool Gateway with worker authentication, grant/assignment/scope/expiry/revocation checks, registry/schema/permission enforcement, persistent budgets and request/action tracking, signed receipts, audit, and evidence integration. |
 | P5 | **Implemented for local synthetic investigations** — Ollama and deterministic mock providers, LLM-proposed task decomposition, LLM-generated role-specific worker findings and final assessment, required evidence references validated against collected IDs, per-worker model configuration, persistent mission orchestration, signed worker EvidenceBundles, CLI, and synthetic end-to-end mission. Live Ollama inference is **NOT VERIFIED** in this environment. |
 | P6 | **Implemented for local synthetic investigations** — evidence correlation, conflict preservation, claim verification, provenance, confidence factors, evidence gaps, and structured evidence-backed reporting. |
@@ -23,12 +23,12 @@ _Last updated: GAMIS V4 P0-P7 local synthetic implementation._
 ## Security and operational limitations
 
 - The demonstration only connects to synthetic in-memory tools. It has no production-system access or real external action capability.
-- ACTION permission is separate from READ and requires a trusted approval provider, an idempotency key, and persistent lifecycle tracking. The sample ACTION adapter is disabled; the CLI demo issues READ-only grants. A real authenticated human approval channel is **not implemented**.
+- ACTION permission is separate from READ. The supervisor's simulated `case_action` needs its own 15-minute ACTION grant, an idempotency key and the current case version; `isolate` also needs a recorded human approval. It runs locally and in the sandbox lifecycle demo (`backend/scripts/demo_action_lifecycle.py`) and is always disabled when `GAMIS_ENV=production`. A real authenticated human approval channel is **not implemented**.
 - An uncertain action is not automatically retried. Reconciliation records an operator verification and evidence reference; it does not dispatch the operation again or establish automatic read-back of a real-world state.
 - Runtime grant execution status, mission checkpoints, Gateway budgets/idempotency/action state, evidence, and reports are persisted in SQLite. Checkpoints are digest-chained and append-only, and the latest checkpoint must match the audit ledger before resume.
 - Failed READ-only tasks may be retried once. ACTION work is not automatically retried. Resuming requires an active, unexpired, signature-valid grant; expired assignments are never refreshed or reactivated. Cancel suspends the durable grant before stopping new executions. Recovered signed assignments are restored to the Authority's accounting ledger and rechecked.
 - Approval tokens are not persisted/replayed. Protected ACTION approval is request-bound and must be obtained and verified per dispatch. The demo has no pending approvals because ACTION is disabled.
-- P3 grant issuance ledger and worker directory are still in-memory services. Their security-relevant accounting is reconstructed from signed persisted assignments during authorized resume, but this is not a standalone durable P3 service.
+- The P3 worker directory and assignment issuance ledger are SQLite-backed. Startup re-registers the standard workers without re-enabling a disabled or revoked one, assignment IDs are unique across the ledger, and each ledger write re-checks the grant inside its own `BEGIN IMMEDIATE` transaction. The Gateway refuses a revoked assignment even while its signature is valid. Grant runtime status for new assignments (`InMemoryGrantStatusStore`) is still per process; the Gateway's own grant status is durable.
 - `DevKeyStore` private keys are unencrypted and intended only for local development. The prepared hosted demo has a separate encrypted, persistent software-key store, but no HSM/KMS integration.
 - Token consumption is estimated from prompt size; inference token counts and cost units are not measured.
 - The mock provider verifies wiring and control flow, not model quality. Ollama and model weights must be installed locally and are not included.
@@ -38,12 +38,14 @@ _Last updated: GAMIS V4 P0-P7 local synthetic implementation._
 
 ## Hosted demonstration preparation
 
-- **Prepared, not deployed:** `render.yaml` configures the existing FastAPI adapter (`app.main:app`) and
-  `gamis_dashboard.html`, Python 3.12.8, Render's `$PORT`, `/health`, a single Starter web instance, and a 1 GB
-  persistent disk mounted at `/var/data`.
+- **Deployed on Render's free tier** at `https://gamis-v4-demo.onrender.com`: `render.yaml` configures the
+  existing FastAPI adapter (`app.main:app`) and `gamis_dashboard.html`, Python 3.12.8, Render's `$PORT`,
+  `/health`, and a single free web instance with **ephemeral** state in `/tmp/gamis` (wiped on restart, redeploy
+  and idle spin-down). A paid instance with a persistent disk at `/var/data` is the optional durable path; see
+  [Deployment](DEPLOYMENT.md).
 - Production mode requires a dashboard password, HMAC session secret, and private-key encryption passphrase
-  from the deployment secret store. It generates per-deployment Ed25519 keys into the persistent disk; it does
-  not use `DevKeyStore` keys.
+  from the deployment secret store. It generates per-deployment Ed25519 keys under `GAMIS_PRODUCTION_KEY_DIR`
+  (ephemeral on the free tier); it does not use `DevKeyStore` keys.
 - Production API routes and OpenAPI docs require an authenticated HttpOnly cookie session. State-changing
   requests require a CSRF token. Request bodies are capped at 64 KiB, selected endpoints are rate-limited per
   process, and production CORS is same-origin unless exact HTTPS origins are configured.
@@ -51,11 +53,12 @@ _Last updated: GAMIS V4 P0-P7 local synthetic implementation._
   Ollama selection is rejected in production, and the dashboard clearly states that no LLM inference occurs.
   The existing READ-only mission grant, Authority Service, signed assignments, worker identities, and Secure
   Tool Gateway remain in use; ACTION remains disabled and there is no approval simulation.
-- The hosted SQLite mission, audit, Gateway, and evidence databases plus evidence objects, signing keys, and
-  public trust store use `GAMIS_HOME` on the persistent disk. The service must stay single-instance; data/key
-  backups must be taken together. See [Deployment](DEPLOYMENT.md) for limitations and recovery procedure.
-- The dashboard is still the repository's existing HTML application. The React frontend remains a P0
-  placeholder and is not the Render frontend.
+- The hosted SQLite mission, audit, Gateway, Authority and evidence databases plus evidence objects, signing keys,
+  and public trust store use `GAMIS_HOME` (`/tmp/gamis`, ephemeral on the free tier). The service must stay
+  single-instance; with a persistent disk, data/key backups must be taken together. See
+  [Deployment](DEPLOYMENT.md) for limitations and recovery procedure.
+- Render serves the repository's existing HTML dashboard at `/`. The React web app (Saved Traces and Live Run)
+  is published separately on GitHub Pages.
 
 ## Validation
 

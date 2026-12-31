@@ -19,5 +19,19 @@
     "score": 5,
     "source": "synthetic-feed-B",
     "verdict": "benign"
+  },
+  {
+    "indicator": "203.0.113.61",
+    "note": "Registered egress of the CHG-4471 penetration-test vendor (synthetic)",
+    "score": 10,
+    "source": "synthetic-feed-B",
+    "verdict": "benign"
+  },
+  {
+    "indicator": "203.0.113.62",
+    "note": "Credential-stuffing source reported against other tenants (synthetic)",
+    "score": 85,
+    "source": "synthetic-feed-A",
+    "verdict": "malicious"
   }
 ]

@@ -319,6 +319,8 @@ def health(request: Request) -> dict[str, Any]:
         "mock_mode": ctx.runtime.configuration.provider == "mock",
         "action_enabled": bool(getattr(ctx.runtime, "action_enabled", False)),
         "ledger_id": head.ledger_id, "ledger_sequence": head.sequence_number,
+        # Operator-declared storage mode: "ephemeral" on the free-tier hosted demo (render.yaml), else persistent.
+        "storage": "ephemeral" if os.getenv("GAMIS_STORAGE", "").strip().lower() == "ephemeral" else "persistent",
         "timestamp": ctx.runtime.clock().isoformat(),
     }
 

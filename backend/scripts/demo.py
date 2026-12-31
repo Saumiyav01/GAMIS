@@ -33,7 +33,7 @@ if str(BACKEND) not in sys.path:
 
 from gamis.aggregation.gating import ClaimType, GatingInputError, TypedClaim  # noqa: E402
 from gamis.aggregation.planner import (SourceInfo, catalog_from_seed, distribute_to_roles,  # noqa: E402
-                                       plan_sources, projected_families)
+                                       plan_sources, projected_families, with_indicator_enrichment)
 from gamis.agents.models import MissionTask  # noqa: E402
 from gamis.evaluation import traces  # noqa: E402
 from gamis.evaluation.loader import load_all  # noqa: E402
@@ -314,20 +314,29 @@ def scenario_conflict() -> dict:
     events = conflict_events()
     with demo_runtime(MockLogSearch(events)) as rt:
         plan, split = rt.plan_sources(LOGIN, HOST)
+        # The Verification worker also checks the indicator with the scoped intel_lookup (same gateway, budgets
+        # and signed receipts as the log reads). The finding is reported beside the gate and never changes k.
+        split = with_indicator_enrichment(split)
         report = rt.submit(OBJECTIVE, host=HOST, indicator=INDICATOR, sources_by_role=split)
         grant = rt.mission_store.grant(report.mission_id)
         read_ids = read_record_ids(report)
         gating = gate(read_ids, events)
+        enrichment = traces.intel_enrichment(rt, report.mission_id)
+        intel_receipts = {e["receipt_id"] for e in enrichment}
         checks = {"mission_complete": report.status == "complete", "k_reached_2": gating["k"] == 2,
                   "schedule_conflict_preserved": gating["contradictions"] == ["L-019"],
                   "escalation_withheld": not gating["eligible"],
+                  "intel_lookup_receipted": bool(intel_receipts) and intel_receipts <= set(report.receipt_ids),
+                  "intel_agrees_with_schedule": any(e["verdict"] == "benign" and "CHG-4471" in str(e["note"])
+                                                    for e in enrichment),
                   "no_action_taken": rt.gateway_store.action_receipts(report.mission_id) == ()}
         return trace("06_conflict", "Conflicting findings", "Two independent families agree, but the change schedule "
                      "covers the activity; the disagreement is preserved and the escalation flag is withheld",
                      "COMPLETED", "investigation complete; escalation withheld: unresolved counterevidence L-019",
                      rt, grant, mission_assignments(rt, report.mission_id), events, read_ids, gating,
                      report_bundle(report, gating, plan=plan,
-                                   withheld="CHG-4471 penetration-test window covers the login"), checks)
+                                   withheld="CHG-4471 penetration-test window covers the login",
+                                   enrichment=enrichment), checks)
 
 
 SCENARIOS = (scenario_normal, scenario_budget, scenario_injection, scenario_unauthorized, scenario_timeout,

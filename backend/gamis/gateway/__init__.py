@@ -21,7 +21,7 @@ from gamis.schemas.action import ActionGrant, ActionVerb
 from gamis.schemas.assignment import AgentAssignment
 from gamis.schemas.common import ExecutionStatus, MissionState, PermissionClass, Principal, PrincipalType
 from gamis.schemas.mission import MissionGrant
-from gamis.schemas.separation import (CASE_TOOL_CALL_CAP, WORKER_TOOL_CALL_CAP, is_source_scoped,
+from gamis.schemas.separation import (CASE_TOOL_CALL_CAP, INTEL_SOURCE, WORKER_TOOL_CALL_CAP, is_source_scoped,
                                       permitted_sources)
 from gamis.schemas.tools import ToolDefinition, ToolReceipt, ToolRequest
 from gamis.security.canonical import canonicalize
@@ -671,10 +671,14 @@ class SecureToolGateway:
                  approval_provider: ApprovalProvider | None = None,
                  recorder: AuditRecorder | None = None, evidence_store: Any = None,
                  supervisor_public_keys: Mapping[str, bytes] | None = None,
-                 tool_timeout_seconds: float = DEFAULT_TOOL_TIMEOUT_SECONDS):
+                 tool_timeout_seconds: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
+                 assignment_revoked: Callable[[str], bool] | None = None):
         if not 0 < tool_timeout_seconds <= 300:
             raise ValueError("tool_timeout_seconds must be in (0, 300]")
         self._tool_timeout = float(tool_timeout_seconds)
+        # Optional durable revocation check (the Authority's issuance ledger): a revoked assignment is refused even
+        # though its signature and expiry are still valid.
+        self._assignment_revoked = assignment_revoked
         if signer.principal.principal_type.value != "TOOL_GATEWAY":
             raise ValueError("gateway receipts require a TOOL_GATEWAY signer")
         self._verifier, self._trust_store, self._registry = verifier, trust_store, registry
@@ -851,6 +855,8 @@ class SecureToolGateway:
                 or status.revocation_reference != grant.revocation_reference
                 or status.state is not MissionState.ACTIVE):
             raise AuthorizationDenied("mission grant was suspended, revoked, or expired")
+        if self._assignment_revoked is not None and self._assignment_revoked(assignment.assignment_id):
+            raise AuthorizationDenied("assignment was revoked by the Authority")
         worker = self._workers.get(assignment.worker_id)
         if worker is None or not worker.enabled or worker.worker_role != assignment.worker_role:
             raise AuthorizationDenied("worker is unknown, disabled, or no longer holds the assigned role")
@@ -897,6 +903,9 @@ class SecureToolGateway:
         except AssignmentVerificationError as exc:
             self._deny(request, "INVALID_SIGNED_AUTHORIZATION")
             raise AuthorizationDenied(f"assignment or grant verification failed: {exc}") from exc
+        if self._assignment_revoked is not None and self._assignment_revoked(assignment.assignment_id):
+            self._deny(request, "ASSIGNMENT_REVOKED")
+            raise AuthorizationDenied("assignment was revoked by the Authority")
         worker = self._workers.get(assignment.worker_id)
         if worker is None or not worker.enabled or worker.worker_role != assignment.worker_role:
             self._deny(request, "WORKER_DISABLED_OR_ROLE_CHANGED")
@@ -915,8 +924,16 @@ class SecureToolGateway:
             raise AuthorizationDenied("request timestamp is in the future")
 
     def _check_source_scope(self, request: ToolRequest, assignment: AgentAssignment) -> None:
-        """Deny (and audit) any log read outside the sources assigned to this worker's role."""
-        if request.tool_id != "log_search" or not is_source_scoped(assignment.authorized_scope):
+        """Deny (and audit) any read outside the sources assigned to this worker's role. In a source-scoped
+        assignment ``intel_lookup`` is itself a source (``INTEL_SOURCE``) and needs its own role entry."""
+        if not is_source_scoped(assignment.authorized_scope):
+            return
+        if request.tool_id == "intel_lookup":
+            if INTEL_SOURCE not in permitted_sources(assignment.authorized_scope, assignment.worker_role):
+                self._deny(request, "SOURCE_OUT_OF_SCOPE")
+                raise AuthorizationDenied(f"intel_lookup is not assigned to role {assignment.worker_role}")
+            return
+        if request.tool_id != "log_search":
             return
         source = request.arguments.get("source")
         if source is None:

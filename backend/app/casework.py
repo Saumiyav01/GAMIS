@@ -20,7 +20,8 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
 from gamis.aggregation.gating import MIN_INDEPENDENT_SOURCES, ClaimType
-from gamis.aggregation.planner import SourcePlan, catalog_from_seed, distribute_to_roles, plan_sources
+from gamis.aggregation.planner import (SourcePlan, catalog_from_seed, distribute_to_roles, plan_sources,
+                                      with_indicator_enrichment)
 from gamis.evaluation import traces
 from gamis.evaluation.loader import load_all
 from gamis.gateway import ActionDenied
@@ -69,6 +70,7 @@ class CasePlan:
 class Casework:
     gating: dict[str, Any]                    # primary claim's gate (drives the trace's evidence graph)
     claims: dict[str, dict[str, Any]] = field(default_factory=dict)   # every gated claim, by claim type
+    enrichment: list[dict[str, Any]] = field(default_factory=list)    # intel_lookup findings (never count to k)
     actions: list[dict[str, Any]] = field(default_factory=list)
     action_grants: list[Any] = field(default_factory=list)
     verdict: str = "WITHHELD"
@@ -100,7 +102,9 @@ def prepare(runtime: LocalRuntime, case_id: str, action_policy: str, *,
                             remaining_calls=CASE_TOOL_CALL_CAP - len(reads))
         plans[claim] = plan
         reads = (*reads, *plan.reads)
-    return CasePlan(spec, action_policy, claims, plans, distribute_to_roles(reads, catalog))
+    # The Verification role also checks the indicator with the scoped intel_lookup (enrichment; never counts to k).
+    split = with_indicator_enrichment(distribute_to_roles(reads, catalog))
+    return CasePlan(spec, action_policy, claims, plans, split)
 
 
 def _withheld_reason(claim: str, gating: Mapping[str, Any]) -> str:
@@ -122,7 +126,8 @@ def after_report(runtime: LocalRuntime, report, case: CasePlan, *,
     events = load_all()["logs"] if events is None else list(events)
     read_ids = traces.read_record_ids(report)
     claims = {c.value: traces.gate(read_ids, events, subject=case.spec.subject, claim_type=c) for c in case.claims}
-    work = Casework(gating=claims[case.claims[0].value], claims=claims)
+    work = Casework(gating=claims[case.claims[0].value], claims=claims,
+                    enrichment=traces.intel_enrichment(runtime, report.mission_id))
     if not work.eligible:
         work.withheld = "; ".join(_withheld_reason(name, g) for name, g in claims.items() if not g["eligible"])
         return work

@@ -167,8 +167,30 @@ def action_entry(result=None, *, verb: str, denied=None, actor: str | None = Non
     return entry
 
 
-def report_bundle(report, gating, *, plan=None, actions=(), case_state=None, withheld: str | None = None) -> dict:
-    return {
+def intel_enrichment(rt, mission_id: str) -> list[dict[str, Any]]:
+    """Indicator-enrichment findings a mission read through the gateway's scoped intel_lookup, with the signed
+    receipt each one came from. Reported beside the evidence gate; they never count toward k."""
+    store = getattr(rt, "evidence", None)
+    if store is None:
+        return []
+    found = []
+    for evidence_id in store.list_evidence_ids(mission_id=mission_id):
+        try:
+            item = store.get_evidence(evidence_id)
+        except Exception:   # an unreadable item is reported by the evidence API, not silently re-shaped here
+            continue
+        if item.source != "intel_lookup":
+            continue
+        content = item.content
+        found.append({"indicator": content.get("indicator"), "feed": content.get("source"),
+                      "verdict": content.get("verdict"), "score": content.get("score"), "note": content.get("note"),
+                      "receipt_id": item.receipt_id})
+    return sorted(found, key=lambda f: (str(f["indicator"]), str(f["feed"])))
+
+
+def report_bundle(report, gating, *, plan=None, actions=(), case_state=None, withheld: str | None = None,
+                  enrichment: list[dict[str, Any]] | None = None) -> dict:
+    bundle = {
         "mission_status": report.status.upper(), "bundle_ids": [w.evidence_bundle_id for w in report.worker_reports],
         "receipt_ids": list(report.receipt_ids), "worker_claims": worker_claims(report), "gated_claim": gating,
         "counterevidence": gating.get("contradictions", []),
@@ -178,6 +200,9 @@ def report_bundle(report, gating, *, plan=None, actions=(), case_state=None, wit
         "limitations": list(report.limitations), "missing_information": list(report.missing_information),
         "final_action_effect": {"actions": list(actions), "case_state": case_state, "withheld": withheld},
     }
+    if enrichment is not None:          # added only when the mission ran the enrichment read
+        bundle["enrichment"] = list(enrichment)
+    return bundle
 
 
 def build_trace(*, scenario_id: str, title: str, guardrail: str, status: str, stop_reason: str, rt, grant,

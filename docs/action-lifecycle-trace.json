@@ -1,0 +1,180 @@
+{
+  "generated_by": "backend/scripts/demo_action_lifecycle.py",
+  "environment": {
+    "GAMIS_ENV": "development",
+    "action_enabled": true,
+    "note": "Sandbox only. GAMIS_ENV=production forces action_enabled to false."
+  },
+  "case": {
+    "case_id": "ENG-08",
+    "host": "ws-08",
+    "indicator": "203.0.113.62",
+    "data": "ENG-08 synthetic seeds plus sandbox program records P-901 (EDR, witnessed by P-902) and P-903 (antivirus)"
+  },
+  "investigation": {
+    "mission_id": "MIS-SANDBOX",
+    "status": "COMPLETE",
+    "verdict": "ELIGIBLE_NO_ACTION",
+    "threshold": "every claim needs k >= 2 and no unresolved counterevidence",
+    "claims": {
+      "login": {
+        "k": 2,
+        "eligible": true,
+        "counted": [
+          "edr",
+          "idp"
+        ],
+        "supporting_records": [
+          "L-025",
+          "L-022"
+        ]
+      },
+      "program": {
+        "k": 2,
+        "eligible": true,
+        "counted": [
+          "av",
+          "edr"
+        ],
+        "supporting_records": [
+          "P-901",
+          "P-903"
+        ]
+      }
+    },
+    "tools_used": {
+      "intel_lookup": 1,
+      "log_search": 5
+    },
+    "sources_by_role": {
+      "evidence-reader": [
+        "edr",
+        "av"
+      ],
+      "intel-analyst": [
+        "idp"
+      ],
+      "responder": [
+        "chg",
+        "ckpt",
+        "intel"
+      ]
+    },
+    "enrichment": [
+      {
+        "indicator": "203.0.113.62",
+        "feed": "synthetic-feed-A",
+        "verdict": "malicious",
+        "score": 85,
+        "note": "Credential-stuffing source reported against other tenants (synthetic)",
+        "receipt_id": "receipt-001"
+      }
+    ],
+    "case_calls": 6
+  },
+  "steps": [
+    {
+      "step": 1,
+      "name": "allowed_restrict",
+      "request": {
+        "action": "restrict",
+        "expected_version": 1,
+        "operation_id": "MIS-SANDBOX-restrict"
+      },
+      "outcome": "APPLIED",
+      "case_version": {
+        "before": 1,
+        "after": 2
+      },
+      "restrict_ttl_seconds": 900,
+      "receipt_signature_verified": true,
+      "receipt": {
+        "signature_metadata": {
+          "signature_version": 1,
+          "algorithm": "Ed25519",
+          "canonicalization": "RFC8785",
+          "object_type": "gamis.tool_receipt.v1",
+          "key_id": "gk-001",
+          "key_version": 1,
+          "signer_identity": {
+            "principal_id": "gateway-local",
+            "principal_type": "TOOL_GATEWAY"
+          },
+          "signed_at": "<timestamp>",
+          "payload_digest": "<sha256>",
+          "signature": "<ed25519-signature: verified by the script>"
+        },
+        "receipt_id": "receipt-002",
+        "request_id": "REQ-001",
+        "request_digest": "<sha256>",
+        "mission_id": "MIS-SANDBOX",
+        "assignment_id": "AGR-001",
+        "worker_id": "supervisor-local",
+        "tool_id": "case_action",
+        "tool_version": "1.0.0",
+        "operation_id": "execute",
+        "permission_class": "ACTION",
+        "arguments_digest": "<sha256>",
+        "result_digest": "<sha256>",
+        "execution_status": "SUCCEEDED",
+        "error_code": null,
+        "started_at": "<timestamp>",
+        "completed_at": "<timestamp>",
+        "correlation_id": "CORR-MIS-SANDBOX",
+        "gateway_identity": {
+          "principal_id": "gateway-local",
+          "principal_type": "TOOL_GATEWAY"
+        },
+        "policy_version": {
+          "policy_id": "gamis-sample-policy",
+          "version": "1.0.0",
+          "policy_digest": null
+        }
+      }
+    },
+    {
+      "step": 2,
+      "name": "expired_action_grant",
+      "request": {
+        "action": "restrict",
+        "operation_id": "MIS-SANDBOX-restrict-late"
+      },
+      "grant_ttl_seconds": 900,
+      "grant_expired_seconds_before_request": 60,
+      "denied_code": "ACTION_GRANT_EXPIRED",
+      "case_changed": false
+    },
+    {
+      "step": 3,
+      "name": "idempotent_replay",
+      "request": {
+        "action": "restrict",
+        "expected_version": 1,
+        "operation_id": "MIS-SANDBOX-restrict"
+      },
+      "replayed": true,
+      "same_receipt_as_step_1": true,
+      "effects_recorded": 1,
+      "case_version": 2
+    },
+    {
+      "step": 4,
+      "name": "stale_version",
+      "request": {
+        "action": "review",
+        "expected_version": 2,
+        "operation_id": "MIS-SANDBOX-review"
+      },
+      "case_version_after_new_evidence": 3,
+      "denied_code": "STALE_VERSION",
+      "receipt_status": "REJECTED",
+      "receipt_signature_verified": true,
+      "case_changed": false
+    }
+  ],
+  "budget": {
+    "case_calls": 8,
+    "case_cap": 8,
+    "note": "reads and action receipts share the 8-call case cap; replays and pre-check denials reserve nothing"
+  }
+}

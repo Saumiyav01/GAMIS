@@ -15,7 +15,8 @@ from gamis.agents.workers import WorkerAgent
 from gamis.audit.events import AuditEventType
 from gamis.audit.ledger import SQLiteAuditLedger
 from gamis.audit.recorder import AuditRecorder
-from gamis.authority.directory import InMemoryGrantStatusStore, InMemoryIssuanceLedger, InMemoryWorkerDirectory
+from gamis.authority.directory import InMemoryGrantStatusStore
+from gamis.authority.store import AuthorityStore
 from gamis.authority.grants import issue_mission_grant
 from gamis.authority.service import AuthorityService
 from gamis.authority.verification import AssignmentVerifier
@@ -98,14 +99,22 @@ class LocalRuntime:
             "registry", Principal(principal_id="registry-local", principal_type=PrincipalType.REGISTRY_ADMIN),
             SignedObjectType.TOOL_REGISTRY, start)
         self.worker_signers = {}
-        self.worker_directory = InMemoryWorkerDirectory(tuple(
-            WorkerIdentity(worker_id=worker_id, worker_role=role, display_name=WORKER_NAMES[role], enabled=True,
-                           registered_at=start)
-            for role, worker_id in ROLE_TO_WORKER.items()))
         for role, worker_id in ROLE_TO_WORKER.items():
             self.worker_signers[role] = self._signer(
                 f"worker-{role}", Principal(principal_id=worker_id, principal_type=PrincipalType.WORKER),
                 SignedObjectType.EVIDENCE_BUNDLE, start)
+        # Durable Authority state (worker directory + assignment issuance ledger) in authority.db. Registering the
+        # standard workers is idempotent: a worker disabled or revoked earlier stays that way after a restart.
+        self.authority_store = AuthorityStore(self.state_dir / "authority.db")
+        self.worker_directory = self.authority_store.workers
+        self.issuance_ledger = self.authority_store.ledger
+        for role, worker_id in ROLE_TO_WORKER.items():
+            signer = self.worker_signers[role]
+            self.worker_directory.ensure(
+                WorkerIdentity(worker_id=worker_id, worker_role=role, display_name=WORKER_NAMES[role], enabled=True,
+                               registered_at=start),
+                key_id=signer.key_id, public_key=signer.public_key_raw(),
+                allowed_tools=("log_search", "intel_lookup"), now=start)
         # The supervisor's action credential is authentication-only and lives in this process: it signs requests
         # to the gateway's execute_action, never a trusted object, so it is not a trust-store key.
         self.supervisor_signer = Ed25519Signer(Ed25519PrivateKey.generate(), key_name="supervisor-action-auth",
@@ -129,7 +138,7 @@ class LocalRuntime:
         self.authority = AuthorityService(
             signer=self.authority_signer, trust_store=self.keys.trust_store, registry=self.registry.read_only(),
             workers=self.worker_directory, grant_status=self.memory_status, active_policy=POLICY,
-            clock=self.clock, ledger=InMemoryIssuanceLedger(), recorder=self.recorder)
+            clock=self.clock, ledger=self.issuance_ledger, recorder=self.recorder)
         self.verifier = AssignmentVerifier(self.keys.trust_store, self.clock)
 
         self.gateway_store = GatewayStore(self.state_dir / "gateway.db", recorder=self.recorder,
@@ -153,7 +162,8 @@ class LocalRuntime:
             store=self.gateway_store, scope_validator=self._scope_check, recorder=self.recorder,
             evidence_store=self.evidence,
             supervisor_public_keys={SUPERVISOR.principal_id: self.supervisor_signer.public_key_raw()},
-            tool_timeout_seconds=float(os.getenv("GAMIS_TOOL_TIMEOUT_SECONDS", str(DEFAULT_TOOL_TIMEOUT_SECONDS))))
+            tool_timeout_seconds=float(os.getenv("GAMIS_TOOL_TIMEOUT_SECONDS", str(DEFAULT_TOOL_TIMEOUT_SECONDS))),
+            assignment_revoked=self.issuance_ledger.is_revoked)
         self.mission_store = MissionStore(self.state_dir / "missions.db")
         self.concurrency = concurrency if concurrency is not None else int(os.getenv("GAMIS_WORKER_CONCURRENCY", "3"))
         if self.concurrency < 1 or self.concurrency > 32:
@@ -489,6 +499,7 @@ class LocalRuntime:
         self.evidence.close()
         self.gateway_store.close()
         self.grant_status.close()
+        self.authority_store.close()
         self.ledger.close()
         self._closed = True
 

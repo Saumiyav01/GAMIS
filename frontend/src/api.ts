@@ -32,6 +32,23 @@ async function errorMessage(response: Response): Promise<string> {
   }
 }
 
+export interface Health {
+  service?: string;
+  provider?: string;
+  action_enabled?: boolean;
+  storage?: "ephemeral" | "persistent";   // "ephemeral" on the free-tier hosted demo
+}
+
+/** Public /health; null when unreachable. Used only for display (provider, storage mode). */
+export async function getHealth(): Promise<Health | null> {
+  try {
+    const response = await fetch(`${API_BASE}/health`, { credentials: "include" });
+    return response.ok ? ((await response.json()) as Health) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getSession(): Promise<SessionState> {
   const response = await fetch(`${API_BASE}/api/auth/session`, { credentials: "include" });
   if (!response.ok) throw new Error(await errorMessage(response));

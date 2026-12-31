@@ -9,6 +9,28 @@ No version has been tagged yet. 0.2.0 is the version the initial release declare
 
 ## [Unreleased]
 
+### Added
+
+- **Durable Authority state:** the worker directory and the assignment issuance ledger are stored in SQLite
+  (`authority.db`). Issued assignments still verify after a restart, duplicate assignment IDs are rejected, worker
+  disablement and revocation persist (revocation is permanent), and cumulative grant budgets carry over. Each ledger
+  write re-checks the grant inside its own transaction.
+- The gateway refuses a revoked assignment (`ASSIGNMENT_REVOKED`) even while its signature is still valid.
+- **Scoped `intel_lookup` in the main path:** a reserved `intel` read lets the Verification worker check the case
+  indicator through the same gateway, budgets and signed receipts as log reads. Live ENG-07/ENG-08 runs and the
+  `06_conflict` demo scenario use it; findings are reported as `enrichment` beside the gate and never count toward
+  `k`. New synthetic intel records for the ENG-07 and ENG-08 indicators.
+- **Action lifecycle sandbox** (`backend/scripts/demo_action_lifecycle.py`, `docs/ACTION_LIFECYCLE.md`): an allowed
+  `restrict` with a gateway-signed receipt, `ACTION_GRANT_EXPIRED`, an idempotent replay and a `STALE_VERSION`
+  refusal, after both claims clear `k >= 2`. Its sanitized trace is committed and reproducible.
+- `/health` reports `storage` (`ephemeral` on the free-tier hosted demo), and Live Run shows an "Ephemeral demo
+  storage" note when connected to it.
+
+### Changed
+
+- Hosted-storage documentation (`render.yaml`, README, `docs/DEPLOYMENT.md`, `docs/IMPLEMENTATION_STATUS.md`)
+  describes the free tier's ephemeral `/tmp/gamis` and the optional persistent-disk path.
+
 ## [0.5.0] - 2026-12-31
 
 ### Added

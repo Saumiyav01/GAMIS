@@ -75,6 +75,13 @@ INTEL = [
      "note": "Listed on synthetic blocklist"},
     {"indicator": "198.51.100.77", "source": "synthetic-feed-B", "verdict": "benign", "score": 5,
      "note": "Verified corporate VPN egress (synthetic)"},
+    # ENG-07 / ENG-08 indicator enrichment, read through the gateway's scoped intel_lookup. Enrichment is reported
+    # beside the evidence gate and never changes k: ENG-07's egress belongs to the CHG-4471 test vendor (it agrees
+    # with the change-schedule counterevidence); ENG-08's has no benign explanation.
+    {"indicator": "203.0.113.61", "source": "synthetic-feed-B", "verdict": "benign", "score": 10,
+     "note": "Registered egress of the CHG-4471 penetration-test vendor (synthetic)"},
+    {"indicator": "203.0.113.62", "source": "synthetic-feed-A", "verdict": "malicious", "score": 85,
+     "note": "Credential-stuffing source reported against other tenants (synthetic)"},
 ]
 
 INVESTIGATIONS = [
