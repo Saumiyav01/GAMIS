@@ -16,8 +16,11 @@ LOGIN, PROGRAM = ClaimType.LOGIN, ClaimType.PROGRAM
 
 def test_catalog_is_built_from_trusted_metadata():
     assert set(CATALOG) == {"idp", "fwd", "dash", "edr", "chg", "ckpt"}
-    assert {s: CATALOG[s].family for s in CATALOG} == {"idp": "idp", "fwd": "idp", "dash": "idp", "edr": "edr",
-                                                       "chg": "chg", "ckpt": "ckpt"}
+    assert {s: CATALOG[s].lineage for s in CATALOG} == {
+        "idp": {"idp"}, "fwd": {"fwd", "idp"}, "dash": {"dash", "idp", "fwd"}, "edr": {"edr"},
+        "chg": {"chg"}, "ckpt": {"ckpt"}}
+    assert {s: CATALOG[s].label for s in CATALOG} == {"idp": "idp", "fwd": "idp", "dash": "idp", "edr": "edr",
+                                                      "chg": "chg", "ckpt": "ckpt"}
     assert CATALOG["edr"].requires_witness and CATALOG["ckpt"].covers == {"edr"} and CATALOG["chg"].is_schedule
 
 
@@ -26,7 +29,7 @@ def test_login_plan_selects_roots_and_skips_copies():
     plan = plan_sources(LOGIN, CATALOG)
     assert plan.status == "raisable" and (plan.k_now, plan.k_projected) == (0, 2)
     assert set(plan.reads) == {"idp", "edr", "ckpt", "chg"}
-    assert plan.skipped["fwd"] == "same_family_as:idp" and plan.skipped["dash"] == "same_family_as:idp"
+    assert plan.skipped["fwd"] == "dominated_by:idp" and plan.skipped["dash"] == "dominated_by:idp"
     assert len(plan.reads) <= CASE_TOOL_CALL_CAP
 
 
@@ -37,7 +40,7 @@ def test_copy_is_never_chosen_over_its_root():
 def test_already_counted_family_is_not_read_again():
     plan = plan_sources(LOGIN, CATALOG, read_sources={"idp", "chg"})
     assert set(plan.reads) == {"edr", "ckpt"}
-    assert plan.skipped["fwd"] == "family_already_counted:idp"
+    assert plan.skipped["fwd"] == "lineage_already_counted:idp"
 
 
 def test_witness_only_raise_reads_just_the_receipt():

@@ -4,9 +4,11 @@ Given trusted per-source metadata (the catalog) and the sources already read, ch
 sources that can raise the independent family count ``k`` to the policy target. The change schedule is always
 included (unless already read) so scheduled tests or maintenance are seen before anything escalates.
 
-The planner reasons only over source metadata (family, supported claim types, witness requirements and
-coverage), never over record content or model output, so it cannot be steered by injected text. Copies of an
-already-counted or already-chosen family are skipped because reading them cannot raise ``k``.
+The planner reasons only over source metadata (lineage, supported claim types, witness requirements and
+coverage), never over record content or model output, so it cannot be steered by injected text. ``k`` is computed
+exactly as :func:`gamis.aggregation.gating.evaluate` computes it: the minimum hitting set over admitted lineages.
+A source is skipped only when reading it provably cannot raise ``k``: its lineage contains an already-admitted
+lineage, or another unread source with a subset lineage and no harder witness requirement dominates it.
 """
 from __future__ import annotations
 
@@ -14,7 +16,8 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Iterable, Mapping
 
-from gamis.aggregation.gating import RECEIPT_EVENT, SUPPORTING_EVENTS, ClaimType, EvidenceRecord
+from gamis.aggregation.gating import (SUPPORTING_EVENTS, ClaimType, EvidenceRecord, dependency_graph,
+                                      minimum_hitting_set)
 from gamis.schemas.separation import CASE_TOOL_CALL_CAP, validate_source_split
 
 SCHEDULE_EVENT = "change_scheduled"
@@ -24,7 +27,8 @@ ROLE_READER, ROLE_ANALYST, ROLE_VERIFIER = "evidence-reader", "intel-analyst", "
 @dataclass(frozen=True)
 class SourceInfo:
     source: str
-    family: str
+    lineage: frozenset[str]                # source plus every transitive dependency (same as gating)
+    label: str                             # display grouping only (EvidenceRecord.display_family)
     supports: frozenset[ClaimType]
     requires_witness: bool = False
     is_schedule: bool = False
@@ -39,38 +43,44 @@ def catalog_from_seed(events: Iterable[Mapping], *, host: str | None = None) -> 
     """Build the catalog from trusted seed/adapter events (metadata only). Records without a source are skipped."""
     events = [e for e in events if host is None or e.get("host") == host]
     records = {e["id"]: EvidenceRecord.from_trusted(e) for e in events}
+    graph = dependency_graph(records.values())
     by_source: dict[str, list[EvidenceRecord]] = {}
     for rec in records.values():
         if rec.source is not None:
             by_source.setdefault(rec.source, []).append(rec)
     catalog: dict[str, SourceInfo] = {}
     for source, recs in sorted(by_source.items()):
-        families = {r.family for r in recs}
-        if len(families) != 1:
-            raise ValueError(f"source {source!r} reports inconsistent lineage: {sorted(families)}")
+        # the graph already unions every record of this source, so all of them share one lineage
+        lineage = frozenset().union(*(r.lineage(graph) or frozenset() for r in recs))
         covers = frozenset(records[w].source for r in recs if r.is_receipt for w in r.witnesses
                            if w in records and records[w].source is not None)
         catalog[source] = SourceInfo(
-            source=source, family=families.pop(),
+            source=source, lineage=lineage, label=min(str(r.display_family) for r in recs),
             supports=frozenset(t for t in ClaimType for r in recs if r.event_type in SUPPORTING_EVENTS[t]),
             requires_witness=any(r.requires_witness for r in recs),
             is_schedule=any(r.event_type == SCHEDULE_EVENT for r in recs), covers=covers)
     return catalog
 
 
-def projected_families(read: Iterable[str], catalog: Mapping[str, SourceInfo], claim_type: ClaimType) -> frozenset[str]:
-    """Independent admitted families if exactly `read` were read (mirrors gating.evaluate at source level)."""
+def admitted_lineages(read: Iterable[str], catalog: Mapping[str, SourceInfo],
+                      claim_type: ClaimType) -> dict[str, frozenset[str]]:
+    """Lineage of each read source that would be admitted as support (mirrors gating.evaluate at source level)."""
     read = {s for s in read if s in catalog}
-    families = set()
-    for s in read:
+    admitted = {}
+    for s in sorted(read):
         info = catalog[s]
         if claim_type not in info.supports:
             continue
         if info.requires_witness and not any(
-                s in catalog[r].covers and catalog[r].family != info.family for r in read):
+                s in catalog[r].covers and catalog[r].lineage.isdisjoint(info.lineage) for r in read):
             continue
-        families.add(info.family)
-    return frozenset(families)
+        admitted[s] = info.lineage
+    return admitted
+
+
+def projected_families(read: Iterable[str], catalog: Mapping[str, SourceInfo], claim_type: ClaimType) -> frozenset[str]:
+    """The minimum hitting set gating.evaluate would report if exactly `read` were read; ``len()`` is ``k``."""
+    return frozenset(minimum_hitting_set(admitted_lineages(read, catalog, claim_type).values()))
 
 
 @dataclass(frozen=True)
@@ -104,22 +114,32 @@ def plan_sources(claim_type: ClaimType, catalog: Mapping[str, SourceInfo], *, re
             skipped.setdefault(s, "not_needed_k_satisfied")
         return plan("satisfied", reason="k already meets the target; only the change schedule is read")
 
-    counted = projected_families(read, catalog, claim_type)
+    counted = admitted_lineages(read, catalog, claim_type)
     candidates: list[str] = []
-    best_per_family: dict[str, str] = {}
-    for s, info in sorted(catalog.items(), key=lambda kv: (kv[1].requires_witness, kv[0] != kv[1].family, kv[0])):
+    kept: list[str] = []          # incident candidates, in order: fewest dependencies first
+    witnesses_of = {s: frozenset(r for r, i in catalog.items() if s in i.covers) for s in catalog}
+    for s, info in sorted(catalog.items(), key=lambda kv: (kv[1].requires_witness, len(kv[1].lineage), kv[0])):
         if s in read or info.is_schedule:
             continue
         if info.is_receipt:
             candidates.append(s)
-        elif claim_type not in info.supports:
+            continue
+        if claim_type not in info.supports:
             skipped[s] = "cannot_support_claim_type"
-        elif info.family in counted:
-            skipped[s] = f"family_already_counted:{info.family}"
-        elif info.family in best_per_family:
-            skipped[s] = f"same_family_as:{best_per_family[info.family]}"
+            continue
+        # A superset of an admitted lineage never changes the hitting set, so reading it cannot raise k.
+        covered = next((r for r in counted if counted[r] <= info.lineage), None)
+        # A subset lineage hits at least as hard; it dominates only if it is witnessed whenever this one would be
+        # (no witness needed, or every receipt covering this source covers it too).
+        dominant = next((c for c in kept if catalog[c].lineage <= info.lineage
+                         and (not catalog[c].requires_witness
+                              or (info.requires_witness and witnesses_of[s] <= witnesses_of[c]))), None)
+        if covered is not None:
+            skipped[s] = f"lineage_already_counted:{covered}"
+        elif dominant is not None:
+            skipped[s] = f"dominated_by:{dominant}"
         else:
-            best_per_family[info.family] = s
+            kept.append(s)
             candidates.append(s)
 
     base = read | set(mandatory)

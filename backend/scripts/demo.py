@@ -337,9 +337,10 @@ SCENARIOS = (scenario_normal, scenario_budget, scenario_injection, scenario_unau
 # ------------------------------------------------------------------------------------------- baselines
 def _incident_roots(catalog) -> list[str]:
     best: dict[str, str] = {}
-    for s, i in sorted(catalog.items(), key=lambda kv: (kv[1].requires_witness, kv[0] != kv[1].family, kv[0])):
-        if LOGIN in i.supports and i.family not in best:
-            best[i.family] = s
+    # Earlier selector, kept as a baseline: one source per display family (the first listed ancestor).
+    for s, i in sorted(catalog.items(), key=lambda kv: (kv[1].requires_witness, kv[0] != kv[1].label, kv[0])):
+        if LOGIN in i.supports and i.label not in best:
+            best[i.label] = s
     return sorted(best.values())
 
 

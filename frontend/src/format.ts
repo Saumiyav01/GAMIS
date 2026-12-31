@@ -49,6 +49,11 @@ export function humanize(key: string): string {
 export function skipReason(reason: string): string {
   const [code, arg] = reason.split(":");
   switch (code) {
+    case "dominated_by":
+      return `Depends on everything ${arg} does; reading ${arg} instead hits k at least as hard`;
+    case "lineage_already_counted":
+      return `Already covered: depends on ${arg}, which is counted`;
+    // Older saved traces (before lineage-based k) use these two codes.
     case "same_family_as":
       return `Copy in ${arg}'s source family; adds nothing to k`;
     case "family_already_counted":

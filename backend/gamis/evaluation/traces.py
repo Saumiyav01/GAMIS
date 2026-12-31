@@ -9,7 +9,8 @@ from __future__ import annotations
 from typing import Any, Iterable, Mapping
 
 from gamis.aggregation.conflicts import schedule_conflicts
-from gamis.aggregation.gating import SUPPORTING_EVENTS, ClaimType, EvidenceRecord, TypedClaim, evaluate, records_from_seed
+from gamis.aggregation.gating import (SUPPORTING_EVENTS, ClaimType, EvidenceRecord, TypedClaim, dependency_graph,
+                                      evaluate, records_from_seed)
 from gamis.aggregation.planner import catalog_from_seed
 from gamis.schemas.separation import CASE_TOOL_CALL_CAP, WORKER_TOOL_CALL_CAP, permitted_sources
 
@@ -30,16 +31,21 @@ def gate(read_ids: Iterable[str], events: list[Mapping[str, Any]], *, subject: s
     support = [e for e in read if e["event_type"] in SUPPORTING_EVENTS[claim_type]]
     if not support:
         return {"claim": None, "k": 0, "eligible": False, "families": [], "deficits": ["no_supporting_record_read"],
-                "contradictions": [], "unwitnessed_families": []}
+                "contradictions": [], "unwitnessed_families": [], "admitted_record_ids": []}
     conflicts = schedule_conflicts(support, read)
     claim = TypedClaim(claim_id="C1", claim_type=claim_type, subject=subject,
                        supporting_evidence_ids=tuple(e["id"] for e in support), contradicting_evidence_ids=conflicts)
-    d = evaluate(claim, records_from_seed(read))
+    # Expand lineage through every trusted record on the case's host(s), read or not, exactly like the planner's
+    # catalog, so an unread intermediate source still ties a copy back to its origin.
+    hosts = {e.get("host") for e in read}
+    graph = dependency_graph(records_from_seed(e for e in events if e.get("host") in hosts).values())
+    d = evaluate(claim, records_from_seed(read), graph=graph)
     return {"claim": {"claim_id": claim.claim_id, "claim_type": claim.claim_type.value, "subject": claim.subject,
                       "supporting_record_ids": list(claim.supporting_evidence_ids),
                       "contradicting_record_ids": list(conflicts)},
             "k": d.k, "eligible": d.eligible, "families": list(d.families), "deficits": list(d.deficits),
-            "contradictions": list(d.contradictions), "unwitnessed_families": list(d.unwitnessed_families)}
+            "contradictions": list(d.contradictions), "unwitnessed_families": list(d.unwitnessed_families),
+            "admitted_record_ids": list(d.admitted_records)}
 
 
 def role_sources(grant) -> dict[str, list[str]]:
@@ -113,7 +119,7 @@ def evidence_graph(events: list[Mapping[str, Any]], read_ids: Iterable[str], gat
         rec = EvidenceRecord.from_trusted(e)
         kind = "schedule" if e["event_type"] == "change_scheduled" else "receipt" if rec.is_receipt else "incident"
         nodes.append({"id": e["id"], "kind": kind, "event_type": e["event_type"], "timestamp": e["timestamp"],
-                      "source": rec.source, "depends_on": list(rec.depends_on), "family": rec.family,
+                      "source": rec.source, "depends_on": list(rec.depends_on), "family": rec.display_family,
                       "requires_witness": rec.requires_witness, "witnesses": list(rec.witnesses),
                       "read": e["id"] in read_ids})
         for target in rec.witnesses:
@@ -123,15 +129,15 @@ def evidence_graph(events: list[Mapping[str, Any]], read_ids: Iterable[str], gat
         nodes.append({"id": claim["claim_id"], "kind": "claim", "claim_type": claim["claim_type"],
                       "subject": claim["subject"]})
     by_id = {n["id"]: n for n in nodes}
-    admitted = set(gating.get("families", ()))
+    admitted = set(gating.get("admitted_record_ids", ()))
     lineage = {e.get("source"): tuple(e.get("depends_on", ())) for e in events if e.get("source")}
     return {
         "nodes": nodes,
-        "source_lineage": [{"source": s, "family": i.family, "depends_on": list(lineage.get(s, ())),
+        "source_lineage": [{"source": s, "family": i.label, "lineage": sorted(i.lineage), "depends_on": list(lineage.get(s, ())),
                             "requires_witness": i.requires_witness, "is_schedule": i.is_schedule,
                             "witnesses_sources": sorted(i.covers)} for s, i in catalog.items()],
         "claim_support_edges": [{"from": rid, "to": claim["claim_id"], "family": by_id[rid]["family"],
-                                 "counted_toward_k": by_id[rid]["family"] in admitted}
+                                 "counted_toward_k": rid in admitted}
                                 for rid in (claim["supporting_record_ids"] if claim else ()) if rid in by_id],
         "counterevidence_edges": [{"from": rid, "to": claim["claim_id"]}
                                   for rid in (claim["contradicting_record_ids"] if claim else ())],
