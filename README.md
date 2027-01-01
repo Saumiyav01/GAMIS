@@ -2,10 +2,10 @@
 ### Governed Autonomous Multi-Agent Investigation System
 
 <p align="center">
-<img src="docs/assets/gamis-mission-flow.gif" alt="Animated illustration of GAMIS mission flow: mission grant, supervisor, independent authority, workers, tool gateway, evidence gate and report" width="100%">
+<img src="docs/assets/gamis-overview.svg" alt="Animated GAMIS overview in four scenes: the risks of unbounded AI agents; governance kept outside the model; a governed mission from grant through authority, workers, gateway, evidence and report, with an injected instruction blocked; and build progress with phases 1 to 4 verified" width="100%">
 </p>
 
-<p align="center"><em>Illustrative governed mission flow (not live execution).</em></p>
+<p align="center"><em>Project overview: the problem, the principle, a governed mission and build progress. Illustrative, not live execution.</em></p>
 
 GAMIS is a local research prototype for evidence-backed investigations with deterministic authority enforcement outside the model.
 
@@ -215,6 +215,12 @@ Untrusted content must not be allowed to modify:
 ---
 
 ## 5. Evidence and Investigation Workflow
+
+<p align="center">
+<img src="docs/assets/gamis-mission-flow.gif" alt="Animated illustration of GAMIS mission flow: mission grant, supervisor, independent authority, workers, tool gateway, evidence gate and report" width="100%">
+</p>
+
+<p align="center"><em>Illustrative governed mission flow (not live execution).</em></p>
 
 GAMIS associates investigation findings with evidence references and execution provenance.
 
