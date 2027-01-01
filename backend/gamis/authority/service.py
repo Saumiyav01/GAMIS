@@ -113,6 +113,11 @@ class AuthorityService:
         with self._lock:
             now = self._clock()
             decision, assignment = self._evaluate(proposal, grant, now)
+            credential = getattr(self._workers, "credential", None)
+            if credential is not None and (proposer is None or proposer.principal_type is not PrincipalType.SUPERVISOR
+                    or credential(proposer.principal_id, PrincipalType.SUPERVISOR) is None):
+                decision = AuthorityDecision(False, (*decision.violations, _V(
+                    _C.SUPERVISOR_NOT_ACTIVE, "the proposing supervisor is not registered and active")))
             rec, actor = self._recorder, self.__signer.principal
             if rec is not None and assignment is not None:
                 rec.assignment_event(E.ASSIGNMENT_PROPOSED, assignment, proposer or actor, proposer)
@@ -128,7 +133,7 @@ class AuthorityService:
             if rec is not None:
                 rec.assignment_event(E.ASSIGNMENT_APPROVED, assignment, actor, proposer)
                 rec.assignment_event(E.ASSIGNMENT_SIGNED, signed, actor, proposer)
-            self._ledger.record(grant, signed)
+            self._ledger.record(grant, signed, proposer=proposer)
             return signed
 
     def _restore_assignments(self, grant: MissionGrant, assignments: tuple[AgentAssignment, ...]) -> None:

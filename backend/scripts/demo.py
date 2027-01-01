@@ -101,7 +101,7 @@ def demo_runtime(adapter: Callable[[dict[str, Any]], Any], *, timeout: str = "10
     keys = ("GAMIS_ENV", "GAMIS_DEV_KEY_DIR", "GAMIS_TOOL_TIMEOUT_SECONDS", "GAMIS_ACTION_ENABLED")
     saved = {k: os.environ.get(k) for k in keys}
     with tempfile.TemporaryDirectory(prefix="gamis-demo-", ignore_cleanup_errors=True) as tmp:
-        os.environ.update({"GAMIS_ENV": "development", "GAMIS_DEV_KEY_DIR": str(Path(tmp) / "dev-keys"),
+        os.environ.update({"GAMIS_ENV": "test", "GAMIS_DEV_KEY_DIR": str(Path(tmp) / "dev-keys"),
                            "GAMIS_TOOL_TIMEOUT_SECONDS": timeout, "GAMIS_ACTION_ENABLED": "true"})
         rt = LocalRuntime(Path(tmp) / "home", configuration=LLMConfiguration(provider="mock"),
                           provider=MockProvider())

@@ -6,6 +6,7 @@ authorization, revocation, schema, registry, approval, and budget checks run for
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import time
 import uuid
@@ -15,9 +16,13 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol
 
 from gamis.authority.directory import GrantStatusProvider, WorkerDirectory
+from gamis.authority.persistence import current_capability, identity_row
 from gamis.authority.verification import AssignmentVerificationError, AssignmentVerifier
+from gamis.audit.events import ApprovalStatePayload, AuditEventType
 from gamis.audit.recorder import AuditRecorder
 from gamis.gateway.approval import HumanApprovalProvider
+from gamis.gateway.human import (APPROVAL_SCHEMA, TRANSITIONS, ApprovalBinding, ApprovalRecord, ApprovalState,
+                                 record_from_row, utc_text)
 from gamis.schemas.action import ActionGrant, ActionVerb
 from gamis.schemas.assignment import AgentAssignment
 from gamis.schemas.common import ExecutionStatus, MissionState, PermissionClass, Principal, PrincipalType
@@ -251,8 +256,14 @@ class GrantStatusStore:
 class GatewayStore:
     """Durable budgets, idempotency, action lifecycle, and signed receipt records."""
 
-    def __init__(self, path: str | Path, *, recorder=None, actor: Principal | None = None):
+    def __init__(self, path: str | Path, *, recorder=None, actor: Principal | None = None,
+                 authority_clock: Clock | None = None, allow_legacy_actions: bool = True,
+                 case_revalidator: Callable | None = None, operator_active: Callable[[str], bool] | None = None):
         self._recorder, self._actor = recorder, actor
+        self._authority_clock = authority_clock
+        self._allow_legacy_actions = allow_legacy_actions
+        self._case_revalidator = case_revalidator
+        self._operator_active = operator_active
         self._conn = connect(path)
         self._conn.executescript("""
             CREATE TABLE IF NOT EXISTS gateway_usage (
@@ -293,6 +304,8 @@ class GatewayStore:
                 receipt_json TEXT NOT NULL, result_json TEXT NOT NULL, created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS case_missions (
                 mission_id TEXT PRIMARY KEY, case_id TEXT NOT NULL, grant_id TEXT NOT NULL, expires_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS case_mission_limits (
+                mission_id TEXT PRIMARY KEY REFERENCES case_missions(mission_id), max_calls INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS case_effect_authority (
                 mission_id TEXT NOT NULL REFERENCES case_missions(mission_id), verb TEXT NOT NULL,
                 PRIMARY KEY(mission_id, verb));
@@ -308,7 +321,7 @@ class GatewayStore:
                 decision_ref TEXT PRIMARY KEY REFERENCES case_decisions(decision_ref), event_hash TEXT NOT NULL);
         """ + "".join(append_only_triggers(table) for table in
                       ("case_effects", "action_receipts", "case_missions", "case_effect_authority", "case_inputs", "case_decisions",
-                       "case_decision_audit")))
+                       "case_decision_audit", "case_mission_limits")) + APPROVAL_SCHEMA)
         self._lock = threading.RLock()
 
     def close(self) -> None:
@@ -320,6 +333,9 @@ class GatewayStore:
         charged to the worker, assignment, tool and case caps exactly like a fresh call."""
         reservation_id = request.request_id if attempt == 0 else f"{request.request_id}:retry{attempt}"
         with self._lock, immediate_transaction(self._conn):
+            if self._authority_clock is not None and not current_capability(
+                    self._conn, assignment, grant, self._authority_clock()):
+                raise AuthorizationDenied("worker assignment is revoked, expired, unissued, or inactive")
             previous_request = self._conn.execute(
                 "SELECT request_digest FROM gateway_requests WHERE request_id=?", (reservation_id,)).fetchone()
             if previous_request is not None:
@@ -473,6 +489,8 @@ class GatewayStore:
         with self._lock, immediate_transaction(self._conn):
             self._conn.execute("INSERT INTO case_missions VALUES (?, ?, ?, ?)",
                                (grant.mission_id, case_id, grant.grant_id, grant.expires_at.isoformat()))
+            self._conn.execute("INSERT INTO case_mission_limits VALUES (?, ?)",
+                               (grant.mission_id, grant.global_resource_limits.max_tool_calls))
             self._conn.executemany("INSERT INTO case_effect_authority VALUES (?, ?)",
                                    ((grant.mission_id, entry.selector) for entry in grant.authorized_scope
                                     if entry.resource_type == "case-effect"))
@@ -619,6 +637,9 @@ class GatewayStore:
         """Record the isolated case operation reviewed by the trusted local operator."""
         with self._lock, immediate_transaction(self._conn):
             grant = self._action_grant(grant_id)
+            if grant is not None and (not self._allow_legacy_actions or self._conn.execute(
+                    "SELECT 1 FROM case_missions WHERE mission_id=?", (grant.mission_id,)).fetchone()):
+                raise GatewayError("governed approval requires an authenticated operator decision")
             if grant is None:
                 raise GatewayError(f"unknown ACTION grant {grant_id}")
             if ActionVerb.ISOLATE not in grant.allowed_actions:
@@ -636,6 +657,124 @@ class GatewayStore:
             self._conn.execute("UPDATE action_grants SET grant_json=? WHERE grant_id=?",
                                (approved.model_dump_json(), grant_id))
         return approved
+
+    def queue_approval(self, grant_id: str, worker_id: str, *, operation_id: str, expected_version: int,
+                       justification_ref: str, now: datetime) -> ApprovalRecord:
+        with self._lock, immediate_transaction(self._conn):
+            grant = self._action_grant(grant_id)
+            identity = identity_row(self._conn, worker_id)
+            if (grant is None or ActionVerb.ISOLATE not in grant.allowed_actions
+                    or not grant.issued_at <= now < grant.expires_at or not identity or not identity["enabled"]
+                    or identity["principal_type"] != PrincipalType.SUPERVISOR.value):
+                raise ActionDenied("APPROVAL_SCOPE_INVALID", "the proposed action has no current authority")
+            args = {"case_id": grant.case_id, "action": "isolate", "operation_id": operation_id,
+                    "expected_version": expected_version, "justification_ref": justification_ref}
+            decision = self._assert_case_decision(grant.mission_id, args, now)
+            if decision is None:
+                raise ActionDenied("EVIDENCE_DECISION_REQUIRED", "approval requires a governed case")
+            digest = canonical_digest(args)
+            existing = self._conn.execute("SELECT * FROM case_approvals WHERE assignment_id=? AND operation_id=?",
+                                          (grant_id, operation_id)).fetchone()
+            if existing is not None:
+                record = record_from_row(existing)
+                if record.binding.arguments_digest != digest or record.binding.worker_id != worker_id:
+                    raise ActionDenied("APPROVAL_BINDING_MISMATCH", "approval already exists for different arguments")
+                return self._expire_approval(record, now)
+            binding = ApprovalBinding(approval_id=f"APR-{uuid.uuid4().hex}", mission_id=grant.mission_id,
+                assignment_id=grant_id, worker_id=worker_id, case_id=grant.case_id, action="isolate",
+                operation_id=operation_id, arguments_digest=digest, decision_ref=justification_ref,
+                evidence_revision=decision["evidence_revision"], case_version=expected_version, issued_at=now,
+                expires_at=grant.expires_at)
+            self._conn.execute("INSERT INTO case_approvals VALUES (?,?,?,?,'PENDING',?,?,NULL)",
+                (binding.approval_id, grant_id, operation_id, binding.model_dump_json(), utc_text(binding.expires_at),
+                 utc_text(now)))
+            self._approval_audit(binding, ApprovalState.PENDING, now, None)
+            return ApprovalRecord(binding=binding, state=ApprovalState.PENDING, updated_at=now)
+
+    def approval(self, approval_id: str, now: datetime) -> ApprovalRecord:
+        with self._lock, immediate_transaction(self._conn):
+            return self._expire_approval(self._approval(approval_id), now)
+
+    def list_approvals(self, now: datetime, limit: int) -> tuple[ApprovalRecord, ...]:
+        with self._lock, immediate_transaction(self._conn):
+            rows = self._conn.execute("SELECT * FROM case_approvals ORDER BY rowid DESC LIMIT ?", (limit,)).fetchall()
+            return tuple(self._expire_approval(record_from_row(row), now) for row in rows)
+
+    def decide_approval(self, approval_id: str, decision: str, operator_id: str, now: datetime) -> ApprovalRecord:
+        # Expiry is a durable transition even when it prevents a requested approval decision.
+        if self._operator_active is None or not self._operator_active(operator_id):
+            raise ActionDenied("OPERATOR_AUTH_REQUIRED", "operator is not provisioned")
+        self.approval(approval_id, now)
+        with self._lock, immediate_transaction(self._conn):
+            now = self._authority_clock() if self._authority_clock is not None else now
+            record = self._approval(approval_id)
+            allowed, next_state = TRANSITIONS[decision]
+            if record.state not in allowed or now >= record.binding.expires_at:
+                raise ActionDenied("APPROVAL_STATE_CONFLICT", "approval cannot make the requested transition")
+            if next_state is ApprovalState.APPROVED:
+                self._assert_case_decision(record.binding.mission_id, record.binding.arguments(), now)
+                now = self._authority_clock() if self._authority_clock is not None else now
+                if now >= record.binding.expires_at:
+                    raise ActionDenied("APPROVAL_STATE_CONFLICT", "approval expired during validation")
+            positive = next_state is ApprovalState.APPROVED
+            updated = self._change_approval(record, next_state, now, operator_id, mirror=positive)
+        if not positive:
+            # A failed mirror append must never roll back an authenticated denial.
+            self._mirror_approval(record.binding, next_state, now, operator_id)
+        return updated
+
+    def _approval(self, approval_id: str) -> ApprovalRecord:
+        row = self._conn.execute("SELECT * FROM case_approvals WHERE approval_id=?", (approval_id,)).fetchone()
+        if row is None:
+            raise KeyError(approval_id)
+        return record_from_row(row)
+
+    def _expire_approval(self, record: ApprovalRecord, now: datetime) -> ApprovalRecord:
+        if record.state in {ApprovalState.PENDING, ApprovalState.APPROVED} and now >= record.binding.expires_at:
+            return self._change_approval(record, ApprovalState.EXPIRED, now, None)
+        return record
+
+    def _change_approval(self, record: ApprovalRecord, state: ApprovalState, now: datetime,
+                         operator_id: str | None, *, mirror: bool = True) -> ApprovalRecord:
+        approved_by = operator_id if state is ApprovalState.APPROVED else record.approved_by
+        binding = record.binding
+        if self._conn.execute("UPDATE case_approvals SET state=?,updated_at=?,approved_by=? "
+                "WHERE approval_id=? AND state=?", (state.value, utc_text(now), approved_by,
+                                                     binding.approval_id, record.state.value)).rowcount != 1:
+            raise ActionDenied("APPROVAL_STATE_CONFLICT", "approval was concurrently changed")
+        self._approval_audit(binding, state, now, operator_id, mirror=mirror)
+        return ApprovalRecord(binding=binding, state=state, updated_at=now, approved_by=approved_by)
+
+    def _approval_audit(self, binding: ApprovalBinding, state: ApprovalState, now: datetime,
+                        operator_id: str | None, *, mirror: bool = True) -> None:
+        self._conn.execute("INSERT INTO approval_history "
+            "(approval_id,state,operator_id,binding_digest,changed_at) VALUES (?,?,?,?,?)",
+            (binding.approval_id, state.value, operator_id, binding.digest(), utc_text(now)))
+        if mirror:
+            self._mirror_approval(binding, state, now, operator_id)
+
+    def _mirror_approval(self, binding: ApprovalBinding, state: ApprovalState, now: datetime,
+                         operator_id: str | None) -> None:
+        if self._recorder is not None:
+            self._recorder.emit(AuditEventType.APPROVAL_STATE_CHANGED, self._actor, binding.approval_id,
+                ApprovalStatePayload(approval_id=binding.approval_id, state=state.value, operator_id=operator_id,
+                                     binding_digest=binding.digest(), changed_at=now),
+                mission_id=binding.mission_id, assignment_id=binding.assignment_id, worker_id=binding.worker_id)
+
+    def _assert_approved(self, request: ToolRequest, now: datetime) -> ApprovalRecord:
+        row = self._conn.execute("SELECT * FROM case_approvals WHERE assignment_id=? AND operation_id=?",
+                                 (request.assignment_id, request.arguments["operation_id"])).fetchone()
+        if row is None:
+            raise ActionDenied("ACTION_NOT_APPROVED", "isolate requires an operator approval of the exact action")
+        record = record_from_row(row)
+        binding = record.binding
+        if (request.mission_id != binding.mission_id or request.worker_id != binding.worker_id
+                or request.arguments_digest() != binding.arguments_digest):
+            raise ActionDenied("APPROVAL_BINDING_MISMATCH", "operator approval is for different arguments")
+        if (record.state is not ApprovalState.APPROVED or not record.approved_by or now >= binding.expires_at
+                or self._operator_active is None or not self._operator_active(record.approved_by)):
+            raise ActionDenied("ACTION_NOT_APPROVED", "operator approval is unavailable, stale, or consumed")
+        return record
 
     def action_grant(self, grant_id: str) -> ActionGrant | None:
         with self._lock:
@@ -690,8 +829,19 @@ class GatewayStore:
         args = request.arguments
         case_id, action, expected = args["case_id"], args["action"], args["expected_version"]
         operation_id = args["operation_id"]
-        with self._lock, immediate_transaction(self._conn):
+        commit_deadline = None
+
+        def commit(connection) -> None:
+            if commit_deadline is not None and clock() >= commit_deadline:
+                raise ActionDenied("ACTION_GRANT_EXPIRED", "case authority expired before commitment")
+            connection.execute("COMMIT")
+
+        with self._lock, immediate_transaction(self._conn, commit=commit):
             now = clock()
+            if self._authority_clock is not None:
+                identity = identity_row(self._conn, request.worker_id)
+                if not identity or not identity["enabled"] or identity["principal_type"] != PrincipalType.SUPERVISOR.value:
+                    raise ActionDenied("ACTION_ROLE_DENIED", "supervisor is inactive")
             grant = self._action_grant(request.assignment_id)
             if grant is None or grant.case_id != case_id or grant.mission_id != request.mission_id:
                 raise ActionDenied("ACTION_GRANT_MISSING", "no ACTION grant covers this mission and case")
@@ -701,10 +851,15 @@ class GatewayStore:
                 raise ActionDenied("ACTION_GRANT_NOT_YET_VALID", "ACTION grant is not yet active")
             if action not in grant.allowed_actions:
                 raise ActionDenied("ACTION_NOT_ALLOWED", f"{action!r} is not in the grant's allowed_actions")
-            if (action == ActionVerb.ISOLATE
-                    and (grant.approved_arguments_digest != request.arguments_digest()
-                         or not grant.issued_at <= grant.approved_at <= now)):
-                raise ActionDenied("ACTION_NOT_APPROVED", "isolate requires approval of the exact operation")
+            scoped = self._conn.execute("SELECT 1 FROM case_missions WHERE mission_id=?",
+                                        (request.mission_id,)).fetchone() is not None
+            approval = None
+            if action == ActionVerb.ISOLATE:
+                if scoped:
+                    approval = self._assert_approved(request, now)
+                elif (not self._allow_legacy_actions or grant.approved_arguments_digest != request.arguments_digest()
+                      or grant.approved_at is None or not grant.issued_at <= grant.approved_at <= now):
+                    raise ActionDenied("ACTION_NOT_APPROVED", "isolate requires approval of the exact operation")
             if requester_type is not PrincipalType.SUPERVISOR:
                 raise ActionDenied("ACTION_ROLE_DENIED", "only the supervisor may request case_action")
 
@@ -717,13 +872,21 @@ class GatewayStore:
                                       ToolReceipt.model_validate_json(prior["receipt_json"]),
                                       json.loads(prior["result_json"]), replayed=True)
 
-            self._assert_case_decision(request, now)
+            decision = self._assert_case_decision(request.mission_id, args, now)
+            if approval is not None and (decision is None or
+                    approval.binding.evidence_revision != decision["evidence_revision"]):
+                raise ActionDenied("APPROVAL_BINDING_MISMATCH", "approval is tied to another evidence revision")
             used = (self._conn.execute("SELECT COALESCE(SUM(calls),0) FROM gateway_usage WHERE mission_id=?",
                                        (request.mission_id,)).fetchone()[0]
                     + self._conn.execute("SELECT COUNT(*) FROM action_receipts WHERE mission_id=?",
                                          (request.mission_id,)).fetchone()[0])
-            if used >= CASE_TOOL_CALL_CAP:
-                raise ActionDenied("CASE_BUDGET_EXHAUSTED", f"case already used {used} of {CASE_TOOL_CALL_CAP} calls")
+            limit = self._conn.execute("SELECT max_calls FROM case_mission_limits WHERE mission_id=?",
+                                       (request.mission_id,)).fetchone()
+            if scoped and limit is None:
+                raise ActionDenied("CASE_BUDGET_UNAVAILABLE", "signed case budget is missing; submit a new mission")
+            cap = CASE_TOOL_CALL_CAP if limit is None else min(CASE_TOOL_CALL_CAP, limit[0])
+            if used >= cap:
+                raise ActionDenied("CASE_BUDGET_EXHAUSTED", f"case already used {used} of {cap} calls")
 
             case = self._conn.execute("SELECT version,state_json FROM cases WHERE case_id=?", (case_id,)).fetchone()
             base = {"case_id": case_id, "action": action, "grant_id": grant.grant_id, "operation_id": operation_id,
@@ -733,6 +896,17 @@ class GatewayStore:
                 outcome = _ActionOutcome("DENIED", "STALE_VERSION",
                                          make_receipt(ExecutionStatus.REJECTED, None, "STALE_VERSION"), result, False)
             else:
+                now = clock()  # Full cryptographic and evidence verification may have exhausted the approval window.
+                scope = self._conn.execute("SELECT expires_at FROM case_missions WHERE mission_id=?",
+                                           (request.mission_id,)).fetchone()
+                deadlines = [grant.expires_at]
+                if scope is not None:
+                    deadlines.append(datetime.fromisoformat(scope[0]))
+                if approval is not None:
+                    deadlines.append(approval.binding.expires_at)
+                commit_deadline = min(deadlines)
+                if not grant.issued_at <= now < commit_deadline:
+                    raise ActionDenied("ACTION_GRANT_EXPIRED", "case authority expired before commitment")
                 state, effect = apply_case_action(json.loads(case["state_json"]), action, now)
                 if self._conn.execute("UPDATE cases SET version=version+1,state_json=?,updated_at=? "
                                       "WHERE case_id=? AND version=?",
@@ -741,7 +915,10 @@ class GatewayStore:
                     raise GatewayError("case version changed inside the commit transaction")
                 result = {**base, "outcome": "APPLIED", "version_before": expected, "version_after": expected + 1,
                           **{k: v for k, v in effect.items() if v is not None and k != "action"}}
-                if grant.approved_by is not None and action == ActionVerb.ISOLATE:
+                if approval is not None:
+                    self._change_approval(approval, ApprovalState.CONSUMED, now, approval.approved_by)
+                    result.update(approval_id=approval.binding.approval_id, approved_by=approval.approved_by)
+                elif grant.approved_by is not None and action == ActionVerb.ISOLATE:
                     result["approved_by"] = grant.approved_by
                 outcome = _ActionOutcome("APPLIED", None, make_receipt(ExecutionStatus.SUCCEEDED, result, None),
                                          result, False)
@@ -754,16 +931,17 @@ class GatewayStore:
                                 json.dumps(outcome.result, sort_keys=True), now.isoformat()))
             return outcome
 
-    def _assert_case_decision(self, request: ToolRequest, now: datetime) -> None:
+    def _assert_case_decision(self, mission_id: str, args: Mapping[str, Any], now: datetime) -> dict | None:
         mission = self._conn.execute("SELECT * FROM case_missions WHERE mission_id=?",
-                                     (request.mission_id,)).fetchone()
+                                     (mission_id,)).fetchone()
         if mission is None:
-            return  # existing explicitly issued synthetic operator grants
-        args = request.arguments
+            if not self._allow_legacy_actions:
+                raise ActionDenied("EVIDENCE_DECISION_REQUIRED", "this mode requires a signed case mission")
+            return None  # Phase 1 synthetic fixture compatibility.
         if mission["case_id"] != args["case_id"] or now >= datetime.fromisoformat(mission["expires_at"]):
             raise ActionDenied("CASE_GRANT_INVALID", "evidence mission scope or validity ended")
         if self._conn.execute("SELECT 1 FROM case_effect_authority WHERE mission_id=? AND verb=?",
-                              (request.mission_id, args["action"])).fetchone() is None:
+                              (mission_id, args["action"])).fetchone() is None:
             raise ActionDenied("CASE_EFFECT_NOT_PERMITTED", "signed case scope does not allow this effect")
         grant = self._conn.execute("SELECT status_json,audit_confirmed FROM grant_status WHERE grant_id=?",
                                   (mission["grant_id"],)).fetchone()
@@ -772,7 +950,7 @@ class GatewayStore:
             raise ActionDenied("CASE_GRANT_INVALID", "evidence mission authority is inactive")
         row = self._conn.execute("SELECT decision_json FROM case_decisions JOIN case_decision_audit USING(decision_ref) "
                                  "WHERE decision_ref=? AND mission_id=? "
-                                 "AND case_id=?", (args["justification_ref"], request.mission_id,
+                                 "AND case_id=?", (args["justification_ref"], mission_id,
                                                    args["case_id"])).fetchone()
         if row is None:
             raise ActionDenied("EVIDENCE_DECISION_REQUIRED", "action requires the current case evidence decision")
@@ -786,6 +964,12 @@ class GatewayStore:
                 or decision["case_version"] != current_case["version"]):
             raise ActionDenied("STALE_EVIDENCE_DECISION", "case or evidence changed after evaluation")
 
+        if self._case_revalidator is not None:
+            try:
+                self._case_revalidator(self._conn, mission_id, args["case_id"], decision, now)
+            except (RuntimeError, ValueError, KeyError, TypeError) as exc:
+                raise ActionDenied("EVIDENCE_REVALIDATION_FAILED", "committed case inputs failed verification") from exc
+        return decision
 
 
 
@@ -1024,8 +1208,19 @@ class SecureToolGateway:
         if worker is None or not worker.enabled or worker.worker_role != assignment.worker_role:
             raise AuthorizationDenied("worker is unknown, disabled, or no longer holds the assigned role")
 
+        check = getattr(self._workers, "current", None)
+        if check is not None and not check(assignment, grant, self._clock()):
+            raise AuthorizationDenied("assignment is revoked, unissued, or inactive")
+
+    def _current_credential(self, actor_id: str, kind: PrincipalType, legacy: dict) -> bytes | None:
+        lookup = getattr(self._workers, "credential", None)
+        try:
+            return lookup(actor_id, kind) if lookup is not None else legacy.get(actor_id)
+        except sqlite3.Error:
+            raise AuthorizationDenied("authority storage unavailable") from None
+
     def _authenticate(self, request: ToolRequest, signature: str | bytes) -> None:
-        public = self._worker_keys.get(request.worker_id)
+        public = self._current_credential(request.worker_id, PrincipalType.WORKER, self._worker_keys)
         if public is None:
             raise WorkerCredentialError("worker has no registered cryptographic credential")
         try:
@@ -1043,6 +1238,9 @@ class SecureToolGateway:
             public, kind = self._worker_keys[request.worker_id], PrincipalType.WORKER
         else:
             raise WorkerCredentialError("requester has no registered cryptographic credential")
+        public = self._current_credential(request.worker_id, kind, {request.worker_id: public})
+        if public is None:
+            raise WorkerCredentialError("requester is not active")
         try:
             raw = b64url_decode(signature) if isinstance(signature, str) else signature
         except ValueError as exc:

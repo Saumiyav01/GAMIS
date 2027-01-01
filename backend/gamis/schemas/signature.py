@@ -16,6 +16,7 @@ from gamis.schemas.common import Identifier, Principal, Sha256Hex, StrictModel, 
 class SignedObjectType(StrEnum):
     """Domain-separation tag. Each signable object type has exactly one."""
 
+    SUPERVISOR_REQUEST = "gamis.supervisor_request.v1"
     MISSION_GRANT = "gamis.mission_grant.v1"
     AGENT_ASSIGNMENT = "gamis.agent_assignment.v1"
     TOOL_RECEIPT = "gamis.tool_receipt.v1"

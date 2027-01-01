@@ -10,11 +10,12 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from gamis.gateway import GatewayError
+from gamis.gateway import ActionDenied, GatewayError
+from gamis.gateway.human import ApprovalDecision, ApprovalState
 from gamis.storage.sqlite import StorageError
 from gamis.llm.provider import LLMConfiguration, LLMError, create_provider
 from gamis.runtime import ROLE_TO_WORKER, WORKER_NAMES, LocalRuntime
@@ -700,17 +701,57 @@ def verify_ledger(request: Request):
         trust_store=ctx.runtime.keys.trust_store, now=ctx.runtime.clock()).to_dict()
 
 
+def _approval_operator(request: Request) -> tuple[APIContext, str]:
+    ctx = context(request)
+    if not ctx.runtime.operators.configured or not ctx.runtime.action_enabled:
+        raise HTTPException(status_code=501, detail={"code": "APPROVALS_UNAVAILABLE",
+                                                     "message": "The local approval service is not configured."})
+    actor = ctx.runtime.operators.authenticate(request.headers.get("Authorization"))
+    if actor is None:
+        raise HTTPException(status_code=401, detail={"code": "OPERATOR_AUTH_REQUIRED",
+                                                     "message": "A configured human operator credential is required."})
+    return ctx, actor
+
+
 @router.get("/api/approvals")
-def approvals_unavailable():
-    raise HTTPException(status_code=501, detail={"code": "APPROVALS_UNAVAILABLE",
-                                                 "message": "This runtime has no persistent human approval queue."})
+def list_approvals(request: Request, limit: int = Query(default=50, ge=1, le=100)):
+    ctx, _ = _approval_operator(request)
+    return {"approvals": ctx.runtime.gateway_store.list_approvals(ctx.runtime.clock(), limit)}
 
 
 @router.post("/api/approvals/{approval_id}/decision")
-def approval_decision_unavailable(approval_id: str):
-    raise HTTPException(status_code=501, detail={"code": "APPROVALS_UNAVAILABLE",
-                                                 "message": f"No approval decision service is configured for "
-                                                            f"{approval_id}."})
+def decide_approval(approval_id: str, payload: ApprovalDecision | None = None,
+                    access: tuple[APIContext, str] = Depends(_approval_operator)):
+    ctx, operator = access
+    if payload is None:
+        raise HTTPException(status_code=422, detail={"code": "APPROVAL_DECISION_REQUIRED",
+                                                      "message": "An approval decision is required."})
+    try:
+        return ctx.runtime.gateway_store.decide_approval(approval_id, payload.decision, operator, ctx.runtime.clock())
+    except KeyError:
+        raise HTTPException(status_code=404, detail={"code": "APPROVAL_NOT_FOUND",
+                                                     "message": "Approval not found."}) from None
+    except ActionDenied as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from None
+
+
+@router.post("/api/approvals/{approval_id}/execute")
+def execute_approval(approval_id: str, request: Request):
+    ctx, _ = _approval_operator(request)
+    try:
+        record = ctx.runtime.gateway_store.approval(approval_id, ctx.runtime.clock())
+        if record.state is not ApprovalState.APPROVED:
+            raise ActionDenied("ACTION_NOT_APPROVED", "Approval is not available for execution.")
+        binding = record.binding
+        outcome = ctx.runtime.action_supervisor().request_case_action(
+            mission_id=binding.mission_id, action_grant_id=binding.assignment_id, **binding.arguments())
+        return {"result": outcome.result, "receipt": outcome.receipt}
+    except KeyError:
+        raise HTTPException(status_code=404, detail={"code": "APPROVAL_NOT_FOUND",
+                                                     "message": "Approval not found."}) from None
+    except (ActionDenied, GatewayError) as exc:
+        raise HTTPException(status_code=409, detail={"code": getattr(exc, "code", "APPROVAL_DENIED"),
+                                                     "message": "The approved action could not be committed."}) from None
 
 
 @router.post("/api/gateway/requests")

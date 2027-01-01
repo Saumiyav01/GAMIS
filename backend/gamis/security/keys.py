@@ -23,6 +23,7 @@ from gamis.schemas.signature import SignatureAlgorithm, SignedObjectType
 
 # Which kind of principal may sign which object type. Enforced when a key is trusted and on verification.
 REQUIRED_SIGNER_TYPE: dict[SignedObjectType, PrincipalType] = {
+    SignedObjectType.SUPERVISOR_REQUEST: PrincipalType.SUPERVISOR,
     SignedObjectType.MISSION_GRANT: PrincipalType.MISSION_ISSUER,
     SignedObjectType.AGENT_ASSIGNMENT: PrincipalType.AUTHORITY_SERVICE,
     SignedObjectType.TOOL_RECEIPT: PrincipalType.TOOL_GATEWAY,

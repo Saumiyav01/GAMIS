@@ -29,7 +29,7 @@ class GrantStatusProvider(Protocol):
 
 class IssuanceLedger(Protocol):
     def check(self, grant: MissionGrant, assignment: AgentAssignment) -> list[Violation]: ...
-    def record(self, grant: MissionGrant, assignment: AgentAssignment) -> None: ...
+    def record(self, grant: MissionGrant, assignment: AgentAssignment, *, proposer: Principal | None = None) -> None: ...
 
 
 class InMemoryWorkerDirectory:
@@ -99,23 +99,27 @@ class InMemoryIssuanceLedger:
         return tuple(self._issued.get(grant_id, {}).values())
 
     def check(self, grant: MissionGrant, assignment: AgentAssignment) -> list[Violation]:
-        out: list[Violation] = []
-        existing = self._issued.get(grant.grant_id, {})
-        if assignment.assignment_id in existing:
-            out.append(Violation(ViolationCode.DUPLICATE_ASSIGNMENT,
-                                 f"assignment {assignment.assignment_id} was already issued"))
-        workers = {a.worker_id for a in existing.values()} | {assignment.worker_id}
-        if len(workers) > grant.maximum_worker_count:
-            out.append(Violation(ViolationCode.WORKER_COUNT_EXCEEDED,
-                                 f"grant allows at most {grant.maximum_worker_count} workers"))
-        for dimension in ResourceLimits.ADDITIVE:
-            total = sum(getattr(a.resource_limits, dimension) for a in existing.values())
-            total += getattr(assignment.resource_limits, dimension)
-            if total > getattr(grant.global_resource_limits, dimension):
-                out.append(Violation(ViolationCode.RESOURCE_LIMIT_EXCEEDED,
-                                     f"cumulative {dimension} across assignments exceeds the grant ceiling"))
-        return out
+        return issuance_violations(grant, assignment, self.issued(grant.grant_id))
 
-    def record(self, grant: MissionGrant, assignment: AgentAssignment) -> None:
+    def record(self, grant: MissionGrant, assignment: AgentAssignment, *, proposer: Principal | None = None) -> None:
         with self._lock:
             self._issued.setdefault(grant.grant_id, {})[assignment.assignment_id] = assignment
+
+
+def issuance_violations(grant: MissionGrant, assignment: AgentAssignment,
+                        existing: tuple[AgentAssignment, ...]) -> list[Violation]:
+    out: list[Violation] = []
+    if any(item.assignment_id == assignment.assignment_id for item in existing):
+        out.append(Violation(ViolationCode.DUPLICATE_ASSIGNMENT,
+                             f"assignment {assignment.assignment_id} was already issued"))
+    workers = {a.worker_id for a in existing} | {assignment.worker_id}
+    if len(workers) > grant.maximum_worker_count:
+        out.append(Violation(ViolationCode.WORKER_COUNT_EXCEEDED,
+                             f"grant allows at most {grant.maximum_worker_count} workers"))
+    for dimension in ResourceLimits.ADDITIVE:
+        total = sum(getattr(a.resource_limits, dimension) for a in existing)
+        total += getattr(assignment.resource_limits, dimension)
+        if total > getattr(grant.global_resource_limits, dimension):
+            out.append(Violation(ViolationCode.RESOURCE_LIMIT_EXCEEDED,
+                                 f"cumulative {dimension} across assignments exceeds the grant ceiling"))
+    return out

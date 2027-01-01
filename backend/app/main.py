@@ -53,7 +53,7 @@ def create_app(*, runtime: LocalRuntime | None = None, state_dir: Path | None = 
     )
     app.add_middleware(
         CORSMiddleware, allow_origins=origins, allow_credentials=True,
-        allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["Content-Type", "X-CSRF-Token"],
+        allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["Content-Type", "X-CSRF-Token", "Authorization"],
     )
     app.include_router(router)
 

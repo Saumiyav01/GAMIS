@@ -12,7 +12,7 @@ from typing import Any
 from gamis.agents.models import InvestigationReport, MissionTask
 from gamis.agents.orchestrator import MissionOrchestrator
 from gamis.aggregation.case_evidence import HistoricalCapture, evaluate_case
-from gamis.aggregation.gating import ClaimType
+from gamis.aggregation.cases import CASES, CaseSpec
 from gamis.audit.events import AuditEventType, CaseDecisionPayload
 from gamis.dual_evidence.policy import plan_last_read, assess_sensitivity
 from gamis.evidence.store import EvidenceStoreError
@@ -24,28 +24,6 @@ from gamis.schemas.common import Principal, PrincipalType
 from gamis.schemas.separation import CASE_EVIDENCE_POLICY, PREMISE_TASK, WORKER_TOOL_CALL_CAP
 from gamis.security.digest import canonical_digest
 from gamis.security.signing import verify_object
-
-
-@dataclass(frozen=True)
-class CaseSpec:
-    case_id: str
-    host: str
-    indicator: str
-    planned: bool
-    subject: str
-    claim_type: ClaimType = ClaimType.LOGIN
-    premise_sources: tuple[str, ...] = ()
-
-
-CASES = {
-    "INV-001": CaseSpec("INV-001", "web-01", "203.0.113.50", planned=False, subject="admin@web-01"),
-    "ENG-07": CaseSpec("ENG-07", "ws-07", "203.0.113.61", planned=True, subject="erin@ws-07"),
-    "ENG-08": CaseSpec("ENG-08", "ws-08", "203.0.113.62", planned=True, subject="frank@ws-08"),
-    "ENG-09": CaseSpec("ENG-09", "ws-08", "203.0.113.62", planned=True, subject="frank@ws-08",
-                       premise_sources=("ckpt", "fwd")),
-    "ENG-10": CaseSpec("ENG-10", "ws-08", "203.0.113.62", planned=True, subject="frank@ws-08",
-                       premise_sources=("idp",)),
-}
 
 
 @dataclass
@@ -238,7 +216,10 @@ def after_report(runtime: LocalRuntime, report: InvestigationReport, case: CaseP
         except ActionDenied as exc:
             entry = traces.action_entry(verb=verb, denied=exc, actor="supervisor")
             if exc.code == "ACTION_NOT_APPROVED":
-                entry["outcome"] = "PENDING_APPROVAL"
+                approval = runtime.gateway_store.queue_approval(
+                    grant.grant_id, supervisor.identity.principal_id, operation_id=f"{mission_id}-{verb}",
+                    expected_version=version, justification_ref=ref, now=runtime.clock())
+                entry.update(outcome="PENDING_APPROVAL", approval_id=approval.binding.approval_id)
             work.actions.append(entry)
             work.withheld = exc.code
             break

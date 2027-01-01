@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -15,13 +16,16 @@ from gamis.agents.workers import WorkerAgent
 from gamis.audit.events import AuditEventType
 from gamis.audit.ledger import SQLiteAuditLedger
 from gamis.audit.recorder import AuditRecorder
-from gamis.authority.directory import InMemoryGrantStatusStore, InMemoryIssuanceLedger, InMemoryWorkerDirectory
+from gamis.authority.persistence import PersistentAuthority
 from gamis.authority.grants import issue_mission_grant
 from gamis.authority.service import AuthorityService
 from gamis.authority.verification import AssignmentVerifier
-from gamis.evaluation.loader import load_all
+from gamis.evaluation.loader import load_all, load_seed
 from gamis.evidence.store import EvidenceStore
 from gamis.gateway import DEFAULT_TOOL_TIMEOUT_SECONDS, GatewayStore, GrantStatusStore, SecureToolGateway
+from gamis.gateway.human import OperatorAccess
+from gamis.aggregation.case_evidence import HistoricalCapture
+from gamis.aggregation.verification import revalidate_case_evidence
 from gamis.llm.provider import LLMConfiguration, LLMError, LLMProvider, OllamaProvider, create_provider
 from gamis.llm.scoped import MissionInference
 from gamis.schemas.assignment import WorkerIdentity
@@ -29,17 +33,16 @@ from gamis.schemas.common import Principal, PrincipalType
 from gamis.schemas.mission import MissionGrant, ScopeEntry
 from gamis.aggregation.gating import ClaimType
 from gamis.aggregation.planner import SourcePlan, catalog_from_seed, distribute_to_roles, plan_sources
-from gamis.evaluation.loader import load_all
+from gamis.evaluation.loader import load_all, load_seed
 from gamis.schemas.separation import (CASE_TOOL_CALL_CAP, PREMISE_RESOURCE, source_scope_entries,
                                       validate_source_split)
 from gamis.schemas.policy import PolicyVersion
 from gamis.schemas.signature import SignedObjectType
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from gamis.schemas.action import ACTION_GRANT_TTL, ActionGrant, ActionVerb
 from gamis.security.deployment_keys import DeploymentKeyStore
 from gamis.security.dev_keys import DevKeyStore
-from gamis.security.keys import Ed25519Signer, KeyManagementError
+from gamis.security.keys import KeyManagementError
 from gamis.security.signing import SignatureVerificationError, verify_object
 from gamis.security.trust_io import save_trust_store
 from gamis.tools.mock_tools import MockCaseAction, MockIntelLookup, MockLogSearch
@@ -100,18 +103,12 @@ class LocalRuntime:
             "registry", Principal(principal_id="registry-local", principal_type=PrincipalType.REGISTRY_ADMIN),
             SignedObjectType.TOOL_REGISTRY, start)
         self.worker_signers = {}
-        self.worker_directory = InMemoryWorkerDirectory(tuple(
-            WorkerIdentity(worker_id=worker_id, worker_role=role, display_name=WORKER_NAMES[role], enabled=True,
-                           registered_at=start)
-            for role, worker_id in ROLE_TO_WORKER.items()))
         for role, worker_id in ROLE_TO_WORKER.items():
             self.worker_signers[role] = self._signer(
                 f"worker-{role}", Principal(principal_id=worker_id, principal_type=PrincipalType.WORKER),
                 SignedObjectType.EVIDENCE_BUNDLE, start)
-        # The supervisor's action credential is authentication-only and lives in this process: it signs requests
-        # to the gateway's execute_action, never a trusted object, so it is not a trust-store key.
-        self.supervisor_signer = Ed25519Signer(Ed25519PrivateKey.generate(), key_name="supervisor-action-auth",
-                                               key_version=1, principal=SUPERVISOR)
+        self.supervisor_signer = self._signer("supervisor-action-auth", SUPERVISOR,
+                                             SignedObjectType.SUPERVISOR_REQUEST, start)
         self.audit_signer = self._signer(
             "audit-checkpoint", Principal(principal_id="audit-local", principal_type=PrincipalType.AUDIT_SERVICE),
             SignedObjectType.AUDIT_CHECKPOINT, start)
@@ -127,20 +124,33 @@ class LocalRuntime:
                                       actor=Principal(principal_id="registry-local",
                                                       principal_type=PrincipalType.REGISTRY_ADMIN))
         self.registry.seal(registry_signer, start)
-        self.memory_status = InMemoryGrantStatusStore()
+        state_db = self.state_dir / "gateway.db"
+        self.grant_status = GrantStatusStore(state_db, recorder=self.recorder, actor=self.issuer_signer.principal)
+        self.worker_directory = PersistentAuthority(state_db, self.recorder, self.authority_signer.principal,
+                                                    lambda: self.clock())
+        for role, worker_id in ROLE_TO_WORKER.items():
+            worker = WorkerIdentity(worker_id=worker_id, worker_role=role, display_name=WORKER_NAMES[role],
+                                    enabled=True, registered_at=start)
+            self.worker_directory.register(worker_id, PrincipalType.WORKER, self.worker_signers[role].public_key_raw(),
+                                           worker=worker)
+        self.worker_directory.register(SUPERVISOR.principal_id, PrincipalType.SUPERVISOR,
+                                       self.supervisor_signer.public_key_raw())
         self.authority = AuthorityService(
             signer=self.authority_signer, trust_store=self.keys.trust_store, registry=self.registry.read_only(),
-            workers=self.worker_directory, grant_status=self.memory_status, active_policy=POLICY,
-            clock=self.clock, ledger=InMemoryIssuanceLedger(), recorder=self.recorder)
+            workers=self.worker_directory, grant_status=self.grant_status, active_policy=POLICY,
+            clock=self.clock, ledger=self.worker_directory, recorder=self.recorder)
         self.verifier = AssignmentVerifier(self.keys.trust_store, self.clock)
-
-        self.gateway_store = GatewayStore(self.state_dir / "gateway.db", recorder=self.recorder,
-                                          actor=self.gateway_signer.principal)
-        self.grant_status = GrantStatusStore(self.state_dir / "gateway.db", recorder=self.recorder,
-                                             actor=self.issuer_signer.principal)
+        self.operators = OperatorAccess(os.getenv("GAMIS_APPROVERS_FILE"), {SUPERVISOR.principal_id,
+                                        *ROLE_TO_WORKER.values()})
+        seeds = load_all()
+        historical = tuple(HistoricalCapture.model_validate(item) for item in load_seed("capture_witnesses"))
+        self.gateway_store = GatewayStore(state_db, recorder=self.recorder, actor=self.gateway_signer.principal,
+            authority_clock=lambda: self.clock(), allow_legacy_actions=environment == "test",
+            operator_active=self.operators.is_operator,
+            case_revalidator=lambda db, mission, case, decision, now: revalidate_case_evidence(
+                db, mission, case, decision, now, self.keys.trust_store, seeds["logs"], historical))
         self.evidence = EvidenceStore.open(self.state_dir / "evidence.db", self.state_dir / "evidence-objects",
                                            clock=self.clock, audit=self.ledger, trust_store=self.keys.trust_store)
-        seeds = load_all()
         self.log_adapter = MockLogSearch(seeds["logs"])
         self.intel_adapter = MockIntelLookup(seeds["intel"])
         self.action_adapter = MockCaseAction(enabled=False)
@@ -161,6 +171,15 @@ class LocalRuntime:
         self.concurrency = concurrency if concurrency is not None else int(os.getenv("GAMIS_WORKER_CONCURRENCY", "3"))
         if self.concurrency < 1 or self.concurrency > 32:
             raise ValueError("GAMIS_WORKER_CONCURRENCY must be between 1 and 32")
+        self.worker_mode = os.getenv("GAMIS_WORKER_MODE", "compatibility" if environment == "production" else "contained")
+        if self.worker_mode not in {"contained", "compatibility"}:
+            raise ValueError("GAMIS_WORKER_MODE must be contained or compatibility")
+        self.worker_cpu_seconds = int(os.getenv("GAMIS_WORKER_CPU_SECONDS", "2"))
+        self.worker_memory_mb = int(os.getenv("GAMIS_WORKER_MEMORY_MB", "192"))
+        if not 1 <= self.worker_cpu_seconds <= 30 or not 64 <= self.worker_memory_mb <= 1024:
+            raise ValueError("worker kernel limits require 1–30 CPU seconds and 64–1024 MiB")
+        self._worker_slots = (threading.BoundedSemaphore(self.concurrency)
+                              if self.worker_mode == "contained" else None)
         self._closed = False
 
     @staticmethod
@@ -223,7 +242,6 @@ class LocalRuntime:
         grant = issue_mission_grant(grant, self.issuer_signer, now=now, recorder=self.recorder)
         if case_id is not None:
             self.gateway_store.register_case_mission(grant, case_id)
-        self.memory_status.activate(grant, now)
         self.grant_status.activate(grant, now)
         return grant
 
@@ -346,15 +364,14 @@ class LocalRuntime:
         except SignatureVerificationError as exc:
             raise RuntimeError(f"mission cannot resume: signed grant verification failed: {exc}") from exc
         self.validate_provider(configuration, provider_instance)
-        self.memory_status.activate(grant, self.clock())
         checkpoint = self.mission_store.verify_checkpoints(mission_id)
         if checkpoint is None:
             raise RuntimeError("mission cannot resume: no integrity-verified checkpoint exists")
         self._verify_checkpoint_audit(mission_id, checkpoint)
         assignments = tuple(task["assignment"] for task in self.mission_store.tasks(mission_id)
                             if task["assignment"] is not None)
-        self.authority._restore_assignments(grant, assignments)
         self._verify_checkpoint_progress(mission_id, checkpoint)
+        self.authority._restore_assignments(grant, assignments)
         host, indicator = self.mission_target(grant)
         try:
             report = self._orchestrator(grant, configuration=configuration,
@@ -431,6 +448,8 @@ class LocalRuntime:
             role: WorkerAgent(worker_id=worker_id, role=role, signer=self.worker_signers[role],
                               gateway=self.gateway, provider=provider_instance, model=worker_models[role],
                               clock=self.clock, evidence_store=self.evidence, inference=inference,
+                              containment_slots=self._worker_slots, cpu_seconds=self.worker_cpu_seconds,
+                              memory_mb=self.worker_memory_mb,
                               token_budget=lambda assignment, count, g=grant:
                               self.mission_store.reserve_tokens(g.mission_id, assignment, count, g))
             for role, worker_id in ROLE_TO_WORKER.items()
@@ -537,6 +556,7 @@ class LocalRuntime:
         self.evidence.close()
         self.gateway_store.close()
         self.grant_status.close()
+        self.worker_directory.close()
         self.ledger.close()
         self._closed = True
 

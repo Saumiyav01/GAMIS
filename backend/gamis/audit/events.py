@@ -75,6 +75,8 @@ class AuditEventType(StrEnum):
     ASSIGNMENT_APPROVED = "ASSIGNMENT_APPROVED"
     ASSIGNMENT_SIGNED = "ASSIGNMENT_SIGNED"
     ASSIGNMENT_REJECTED = "ASSIGNMENT_REJECTED"
+    AUTHORITY_CHANGED = "AUTHORITY_CHANGED"
+    APPROVAL_STATE_CHANGED = "APPROVAL_STATE_CHANGED"
     WORKER_REGISTERED = "WORKER_REGISTERED"
     WORKER_STATUS_CHANGED = "WORKER_STATUS_CHANGED"
     TOOL_REGISTERED = "TOOL_REGISTERED"
@@ -281,6 +283,19 @@ class EvidenceValidationPayload(StrictModel):
     failure_codes: Codes = ()
 
 
+class AuthorityChangePayload(StrictModel):
+    subject_id: Identifier
+    change: Identifier
+
+
+class ApprovalStatePayload(StrictModel):
+    approval_id: Identifier
+    state: Identifier
+    operator_id: Identifier | None = None
+    binding_digest: Sha256Hex
+    changed_at: UtcDatetime
+
+
 class EvidenceRetrievedPayload(StrictModel):
     subject_id: Identifier
     subject_kind: Identifier
@@ -318,6 +333,8 @@ EVENT_SPECS: dict[AuditEventType, tuple[type[StrictModel], tuple[str, ...], froz
     AuditEventType.ASSIGNMENT_APPROVED: (AssignmentPayload, (_M, _G, _A, _W), frozenset({_T.AUTHORITY_SERVICE})),
     AuditEventType.ASSIGNMENT_SIGNED: (AssignmentPayload, (_M, _G, _A, _W), frozenset({_T.AUTHORITY_SERVICE})),
     AuditEventType.ASSIGNMENT_REJECTED: (AssignmentRejectedPayload, (_M, _G), frozenset({_T.AUTHORITY_SERVICE})),
+    AuditEventType.AUTHORITY_CHANGED: (AuthorityChangePayload, (), frozenset({_T.AUTHORITY_SERVICE})),
+    AuditEventType.APPROVAL_STATE_CHANGED: (ApprovalStatePayload, (_M, _A, _W), frozenset({_T.TOOL_GATEWAY})),
     AuditEventType.WORKER_REGISTERED: (WorkerPayload, (_W,), None),
     AuditEventType.WORKER_STATUS_CHANGED: (WorkerPayload, (_W,), None),
     AuditEventType.TOOL_REGISTERED: (RegistryPayload, (), frozenset({_T.REGISTRY_ADMIN})),
@@ -336,7 +353,7 @@ EVENT_SPECS: dict[AuditEventType, tuple[type[StrictModel], tuple[str, ...], froz
     AuditEventType.EVIDENCE_RETRIEVED: (EvidenceRetrievedPayload, (), None),
 }
 EVENT_VERSIONS = {t: 1 for t in AuditEventType}
-_CATEGORY_PREFIXES = (("LEDGER", AuditCategory.LEDGER), ("CHECKPOINT", AuditCategory.LEDGER),
+_CATEGORY_PREFIXES = (("AUTHORITY_", AuditCategory.ASSIGNMENT), ("APPROVAL_", AuditCategory.TOOL), ("LEDGER", AuditCategory.LEDGER), ("CHECKPOINT", AuditCategory.LEDGER),
                       ("INTEGRITY", AuditCategory.LEDGER), ("MISSION", AuditCategory.MISSION),
                       ("SAFE_STOP", AuditCategory.MISSION), ("PARTIAL", AuditCategory.MISSION),
                       ("WORKER", AuditCategory.WORKER), ("ACTION", AuditCategory.TOOL),
