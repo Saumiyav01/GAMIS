@@ -695,9 +695,10 @@ class GatewayStore:
         with self._lock, immediate_transaction(self._conn):
             return self._expire_approval(self._approval(approval_id), now)
 
-    def list_approvals(self, now: datetime, limit: int) -> tuple[ApprovalRecord, ...]:
+    def list_approvals(self, now: datetime, limit: int, *, mission_id: str | None = None) -> tuple[ApprovalRecord, ...]:
         with self._lock, immediate_transaction(self._conn):
-            rows = self._conn.execute("SELECT * FROM case_approvals ORDER BY rowid DESC LIMIT ?", (limit,)).fetchall()
+            rows = self._conn.execute("SELECT * FROM case_approvals WHERE (? IS NULL OR json_extract(binding_json,'$.mission_id')=?) "
+                                      "ORDER BY rowid DESC LIMIT ?", (mission_id, mission_id, limit)).fetchall()
             return tuple(self._expire_approval(record_from_row(row), now) for row in rows)
 
     def decide_approval(self, approval_id: str, decision: str, operator_id: str, now: datetime) -> ApprovalRecord:

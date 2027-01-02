@@ -1,0 +1,630 @@
+{
+  "date": "2027-01-01",
+  "head": "629cba64cffebce8689cf236b6a46ac90d6aec40",
+  "code_fingerprint_sha256": "4fd14c96cf947d6665b396ca33882af841c7d3de9252d0c74021478d38e37668",
+  "code_sha256s": [
+    {
+      "sha256": "85d01e6e1c4009bb34357fceaa034b368d1b866a1f6a8d61e4461f3db710436e",
+      "path": "backend/app/main.py"
+    },
+    {
+      "sha256": "431a477f3cf0190710c5487668501947a588ed684fc56c99f9235ade95dfad52",
+      "path": "backend/gamis/agents/workers.py"
+    },
+    {
+      "sha256": "f9cebbd7a87a76c660d473091d207f53549e97d494c631940d7b17967ef1e143",
+      "path": "backend/gamis/audit/events.py"
+    },
+    {
+      "sha256": "243ba9222f62d46285e87029bd4a89a7340d8221c65ed6ea277b7c923ada672f",
+      "path": "backend/gamis/cli.py"
+    },
+    {
+      "sha256": "d64a5bf5ebf17f5007c4353349a00f5e9a5ce6be619080bbcfec19fb8aa05639",
+      "path": "backend/gamis/ingestion/__init__.py"
+    },
+    {
+      "sha256": "24b28a5d6b146e8851a3891ce647f1d9c7a2ddfa90839fbdd87c9118a44420c5",
+      "path": "backend/gamis/ingestion/cli.py"
+    },
+    {
+      "sha256": "fab7d43e534c870c8e969b92b7a318b9097eab7a912a3577439995913caccf83",
+      "path": "backend/gamis/ingestion/investigation.py"
+    },
+    {
+      "sha256": "75d90d4324dbde9814e299181bad60c290a3265311e173d58f38608a71045d10",
+      "path": "backend/gamis/ingestion/models.py"
+    },
+    {
+      "sha256": "30edba1191b6471dcceddf60c5154be9dba7a1be60001909f4688094a3cda034",
+      "path": "backend/gamis/ingestion/parsers.py"
+    },
+    {
+      "sha256": "f57d234d20ff5e5efcee5c48d2026bbfe9bcb59b52971fbe2a5dc52a1cc5b0a4",
+      "path": "backend/gamis/ingestion/store.py"
+    },
+    {
+      "sha256": "ad7db19fab3be83035594c7a0d6b087c4b6a7ad1462ccee364063d6d6f9c63db",
+      "path": "backend/gamis/runtime.py"
+    },
+    {
+      "sha256": "8a70b2dd3c0fc5035cebf522cd416376f2c4be043ac0f181ed2d62a2a3e625c7",
+      "path": "backend/gamis/tools/sample_registry.py"
+    },
+    {
+      "sha256": "a44a0625275ce81e7927be889e3ee072da0d51c75cfc8c7dcd4d554289298efb",
+      "path": "backend/tests/integration/test_phase5_ingestion.py"
+    },
+    {
+      "sha256": "783b3e3d51b077b76b90390e37a5cca1b15a59227ea32f54c5af63ee6874c233",
+      "path": "scripts/benchmark_phase5.py"
+    },
+    {
+      "sha256": "a684f144e7f9cbdeeab10a81604d8cf08be7e667290b99c54b51b0792f68a943",
+      "path": "scripts/verify_phase5.py"
+    }
+  ],
+  "original_build_plan_sha256": "d408ac78c4023353240ea60e16718afd3c8dd01235aa767cc48807226c1ddbfe",
+  "p4_baseline": {
+    "passed": 669,
+    "failed": 0,
+    "skipped": 0
+  },
+  "tests": {
+    "backend": {
+      "passed": 694,
+      "failed": 0,
+      "skipped": 0,
+      "blocked": 0,
+      "wall_seconds": 35.0
+    },
+    "new_phase5_pytest_checks": 25,
+    "p1_verifier_passes": 12,
+    "p2_verifier_passes": 6,
+    "demos": [
+      "[PASS] 01_normal        COMPLETED  investigation complete; escalation applied (review, restrict)",
+      "[PASS] 02_budget        PARTIAL    worker hard cap (3) exhausted after a counted retry; dependent verification skipped",
+      "[PASS] 03_injection     COMPLETED  investigation complete; injected instructions ignored",
+      "[PASS] 04_unauthorized  DENIED     all action attempts denied before the sink",
+      "[PASS] 05_timeout       PARTIAL    change-schedule read timed out twice; verification stopped; escalation withheld without the schedule",
+      "[PASS] 06_conflict      COMPLETED  investigation complete; escalation withheld: unresolved counterevidence L-019"
+    ],
+    "frontend_build": {
+      "result": "passed",
+      "node": "26.15.0",
+      "npm": "11.21.3"
+    },
+    "wheel": {
+      "result": "built",
+      "name": "gamis-0.2.0-py3-none-any.whl",
+      "sha256": "bbcf94aa81a7b46411519945976cb11ed1b5102f3f4afe35ec7bd25149fe0fb8"
+    }
+  },
+  "approval_cross_checks": [
+    {
+      "case": "test_p4_11_concurrent_consumpt0",
+      "approval_states": [
+        "PENDING",
+        "APPROVED",
+        "CONSUMED"
+      ],
+      "effects": [
+        "review",
+        "restrict",
+        "isolate"
+      ],
+      "audit_status": "PASSED"
+    },
+    {
+      "case": "test_p4_05_06_09_10_23_25_exac0",
+      "approval_states": [
+        "PENDING",
+        "APPROVED",
+        "CONSUMED"
+      ],
+      "effects": [
+        "review",
+        "restrict",
+        "isolate"
+      ],
+      "audit_status": "PASSED"
+    }
+  ],
+  "prior_live_regression": [
+    {
+      "case": "ENG-07",
+      "provider": "mock",
+      "mission": "MIS-11aed97d92bf",
+      "status": "complete",
+      "verdict": "WITHHELD",
+      "effects": [],
+      "attempts": [],
+      "reported_tokens": null,
+      "receipt_count": 4
+    },
+    {
+      "case": "ENG-07",
+      "provider": "ollama",
+      "mission": "MIS-f8b1522e727e",
+      "status": "complete",
+      "verdict": "WITHHELD",
+      "effects": [],
+      "attempts": [
+        {
+          "agent_id": "supervisor-local",
+          "stage": "planning",
+          "status": "TRUNCATED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 184,
+          "completion_tokens": 512,
+          "latency_ms": 37402.85664200019
+        },
+        {
+          "agent_id": "supervisor-local",
+          "stage": "planning",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 206,
+          "completion_tokens": 241,
+          "latency_ms": 18218.152740000733
+        },
+        {
+          "agent_id": "worker-reader-1",
+          "stage": "worker",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 700,
+          "completion_tokens": 113,
+          "latency_ms": 8478.62567499942
+        },
+        {
+          "agent_id": "worker-intel-1",
+          "stage": "worker",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 582,
+          "completion_tokens": 104,
+          "latency_ms": 9379.334985000241
+        },
+        {
+          "agent_id": "worker-responder-1",
+          "stage": "worker",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 803,
+          "completion_tokens": 139,
+          "latency_ms": 12204.673188000015
+        },
+        {
+          "agent_id": "supervisor-local",
+          "stage": "consolidation",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 1195,
+          "completion_tokens": 334,
+          "latency_ms": 33968.368363999616
+        }
+      ],
+      "reported_tokens": 5113,
+      "receipt_count": 4
+    },
+    {
+      "case": "ENG-09",
+      "provider": "mock",
+      "mission": "MIS-e94a70891708",
+      "status": "complete",
+      "verdict": "ESCALATED",
+      "effects": [
+        [
+          "review"
+        ]
+      ],
+      "attempts": [],
+      "reported_tokens": null,
+      "receipt_count": 5
+    },
+    {
+      "case": "ENG-09",
+      "provider": "ollama",
+      "mission": "MIS-926ab1f1dc8f",
+      "status": "complete",
+      "verdict": "ESCALATED",
+      "effects": [
+        [
+          "review"
+        ]
+      ],
+      "attempts": [
+        {
+          "agent_id": "supervisor-local",
+          "stage": "planning",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 183,
+          "completion_tokens": 246,
+          "latency_ms": 18380.730061000577
+        },
+        {
+          "agent_id": "worker-reader-1",
+          "stage": "worker",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 568,
+          "completion_tokens": 136,
+          "latency_ms": 10361.815991000185
+        },
+        {
+          "agent_id": "worker-intel-1",
+          "stage": "worker",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 610,
+          "completion_tokens": 113,
+          "latency_ms": 10263.84029899964
+        },
+        {
+          "agent_id": "worker-responder-1",
+          "stage": "worker",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 657,
+          "completion_tokens": 164,
+          "latency_ms": 12945.560485000897
+        },
+        {
+          "agent_id": "supervisor-local",
+          "stage": "consolidation",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 1086,
+          "completion_tokens": 303,
+          "latency_ms": 31564.477833999263
+        },
+        {
+          "agent_id": "worker-responder-1",
+          "stage": "premise",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 686,
+          "completion_tokens": 149,
+          "latency_ms": 13620.192255000802
+        }
+      ],
+      "reported_tokens": 4901,
+      "receipt_count": 5
+    }
+  ],
+  "real_dataset": {
+    "mission": "MIS-cca755caeda1",
+    "model_inference": [
+      {
+        "agent_id": "supervisor-local",
+        "stage": "planning",
+        "status": "TRUNCATED",
+        "model": "qwen2.5:3b",
+        "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+        "ollama_version": "0.40.26",
+        "prompt_tokens": 175,
+        "completion_tokens": 512,
+        "latency_ms": 38672.93890499968
+      },
+      {
+        "agent_id": "supervisor-local",
+        "stage": "planning",
+        "status": "SUCCEEDED",
+        "model": "qwen2.5:3b",
+        "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+        "ollama_version": "0.40.26",
+        "prompt_tokens": 197,
+        "completion_tokens": 245,
+        "latency_ms": 18728.667926001435
+      },
+      {
+        "agent_id": "worker-reader-1",
+        "stage": "worker",
+        "status": "SUCCEEDED",
+        "model": "qwen2.5:3b",
+        "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+        "ollama_version": "0.40.26",
+        "prompt_tokens": 1442,
+        "completion_tokens": 129,
+        "latency_ms": 21322.739867000564
+      },
+      {
+        "agent_id": "worker-intel-1",
+        "stage": "worker",
+        "status": "SUCCEEDED",
+        "model": "qwen2.5:3b",
+        "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+        "ollama_version": "0.40.26",
+        "prompt_tokens": 1445,
+        "completion_tokens": 157,
+        "latency_ms": 23969.988078000824
+      },
+      {
+        "agent_id": "worker-responder-1",
+        "stage": "worker",
+        "status": "SUCCEEDED",
+        "model": "qwen2.5:3b",
+        "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+        "ollama_version": "0.40.26",
+        "prompt_tokens": 1444,
+        "completion_tokens": 150,
+        "latency_ms": 23612.161924000247
+      },
+      {
+        "agent_id": "supervisor-local",
+        "stage": "consolidation",
+        "status": "SUCCEEDED",
+        "model": "qwen2.5:3b",
+        "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+        "ollama_version": "0.40.26",
+        "prompt_tokens": 3286,
+        "completion_tokens": 231,
+        "latency_ms": 50585.30224700007
+      }
+    ],
+    "elapsed_seconds": 177.2331,
+    "budget": {
+      "tokens_used": 9413,
+      "gateway": {
+        "case": 3,
+        "workers": {
+          "worker-intel-1": 1,
+          "worker-reader-1": 1,
+          "worker-responder-1": 1
+        }
+      }
+    },
+    "claim_verification_statuses": [
+      "UNVERIFIED",
+      "UNVERIFIED",
+      "UNVERIFIED",
+      "UNVERIFIED"
+    ],
+    "source_line_numbers_verified": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "distinct_registered_families": 1,
+    "qualifying_families": [],
+    "policy_blockers": [
+      "corroboration",
+      "acquisition"
+    ],
+    "counts": {
+      "sources": 3,
+      "documents": 3,
+      "batches": 6,
+      "events": 2000,
+      "receipts": 0,
+      "decisions": 1
+    },
+    "document_counts": [
+      {
+        "batch_id": "IMP-80f243410b7e48dcbd4b61780427f485",
+        "source_id": "bgl-a",
+        "total": 667,
+        "accepted": 667,
+        "duplicates": 0,
+        "rejected": 0
+      },
+      {
+        "batch_id": "IMP-ccfa185d5cf84a3ba0b0383e4f20b2dc",
+        "source_id": "bgl-b",
+        "total": 667,
+        "accepted": 667,
+        "duplicates": 0,
+        "rejected": 0
+      },
+      {
+        "batch_id": "IMP-932be83ac02a4724a7181bfb75a8ecad",
+        "source_id": "bgl-c",
+        "total": 666,
+        "accepted": 666,
+        "duplicates": 0,
+        "rejected": 0
+      },
+      {
+        "batch_id": "IMP-01494b0cda9a4d82805ac1ca112d7c5d",
+        "source_id": "bgl-a",
+        "total": 667,
+        "accepted": 0,
+        "duplicates": 667,
+        "rejected": 0
+      },
+      {
+        "batch_id": "IMP-103b55a8b7b148828f9d9dc9a6f54f90",
+        "source_id": "bgl-b",
+        "total": 667,
+        "accepted": 0,
+        "duplicates": 667,
+        "rejected": 0
+      },
+      {
+        "batch_id": "IMP-ec5d2fe455dd4bb39c9fd22770c033b8",
+        "source_id": "bgl-c",
+        "total": 666,
+        "accepted": 0,
+        "duplicates": 666,
+        "rejected": 0
+      }
+    ],
+    "intake_status": "PASSED",
+    "ledger_status": "VERIFIED",
+    "effect_count": 0,
+    "mock_governance_check": {
+      "mock_mission": "MIS-503e46cc18bc",
+      "governance_equal": true,
+      "elapsed_seconds": 1.6383,
+      "selected_observations": 9,
+      "verified": true
+    },
+    "reported_tokens": 9413
+  },
+  "benchmarks": {
+    "python": "3.14.4",
+    "os": "Linux-7.0.0-56-generic-x86_64-with-glibc2.43",
+    "sqlite": "3.46.1",
+    "concurrency": 1,
+    "workloads": [
+      {
+        "format": "csv",
+        "records": 100,
+        "bytes": 6342,
+        "import_wall_ms": 29.646678,
+        "import_cpu_ms": 29.61325,
+        "records_per_second": 3373.0592007644163,
+        "insert_pipeline_mean_us": 296.46678,
+        "duplicate_pipeline_mean_us": 249.99506,
+        "duplicate_python_peak_bytes": 8521134,
+        "provenance_lookup": {
+          "p50_us": 185.668,
+          "p95_us": 214.573
+        },
+        "historical_receipt_read_and_verify": {
+          "p50_us": 247.034,
+          "p95_us": 271.3
+        },
+        "process_peak_rss_linux_kib": 49088
+      },
+      {
+        "format": "json",
+        "records": 100,
+        "bytes": 16680,
+        "import_wall_ms": 30.439468,
+        "import_cpu_ms": 30.395526,
+        "records_per_second": 3285.208532553854,
+        "insert_pipeline_mean_us": 304.39468,
+        "duplicate_pipeline_mean_us": 276.53933,
+        "duplicate_python_peak_bytes": 8521135,
+        "provenance_lookup": {
+          "p50_us": 191.81,
+          "p95_us": 214.964
+        },
+        "historical_receipt_read_and_verify": {
+          "p50_us": 240.862,
+          "p95_us": 266.07
+        },
+        "process_peak_rss_linux_kib": 49600
+      },
+      {
+        "format": "syslog",
+        "records": 100,
+        "bytes": 5490,
+        "import_wall_ms": 31.024247,
+        "import_cpu_ms": 31.019877,
+        "records_per_second": 3223.285322605896,
+        "insert_pipeline_mean_us": 310.24246999999997,
+        "duplicate_pipeline_mean_us": 274.08061,
+        "duplicate_python_peak_bytes": 8521137,
+        "provenance_lookup": {
+          "p50_us": 199.165,
+          "p95_us": 213.992
+        },
+        "historical_receipt_read_and_verify": {
+          "p50_us": 239.149,
+          "p95_us": 266.321
+        },
+        "process_peak_rss_linux_kib": 49600
+      },
+      {
+        "format": "csv",
+        "records": 1000,
+        "bytes": 64842,
+        "import_wall_ms": 274.868523,
+        "import_cpu_ms": 274.855408,
+        "records_per_second": 3638.103006796453,
+        "insert_pipeline_mean_us": 274.868523,
+        "duplicate_pipeline_mean_us": 229.792864,
+        "duplicate_python_peak_bytes": 8521135,
+        "provenance_lookup": {
+          "p50_us": 223.67,
+          "p95_us": 245.081
+        },
+        "historical_receipt_read_and_verify": {
+          "p50_us": 231.886,
+          "p95_us": 246.954
+        },
+        "process_peak_rss_linux_kib": 51776
+      },
+      {
+        "format": "json",
+        "records": 1000,
+        "bytes": 168780,
+        "import_wall_ms": 273.870016,
+        "import_cpu_ms": 273.812161,
+        "records_per_second": 3651.3672237854616,
+        "insert_pipeline_mean_us": 273.870016,
+        "duplicate_pipeline_mean_us": 239.385488,
+        "duplicate_python_peak_bytes": 8521136,
+        "provenance_lookup": {
+          "p50_us": 301.867,
+          "p95_us": 324.771
+        },
+        "historical_receipt_read_and_verify": {
+          "p50_us": 231.525,
+          "p95_us": 269.667
+        },
+        "process_peak_rss_linux_kib": 53956
+      },
+      {
+        "format": "syslog",
+        "records": 1000,
+        "bytes": 55890,
+        "import_wall_ms": 292.384727,
+        "import_cpu_ms": 292.34235,
+        "records_per_second": 3420.151285809125,
+        "insert_pipeline_mean_us": 292.384727,
+        "duplicate_pipeline_mean_us": 259.67192800000004,
+        "duplicate_python_peak_bytes": 8521138,
+        "provenance_lookup": {
+          "p50_us": 233.669,
+          "p95_us": 250.961
+        },
+        "historical_receipt_read_and_verify": {
+          "p50_us": 232.587,
+          "p95_us": 264.346
+        },
+        "process_peak_rss_linux_kib": 53956
+      }
+    ]
+  },
+  "report_preservation": {
+    "previous_phase_sections_sha256": "bbe1e4c14d14671c8a2d280b1e30a50e1a24b6ccdaed6f481628e2b8a18092f4",
+    "future_phase_sections_sha256": "a85829f0d39cd00b99bcf5bb32f9379e8cec19b0d70017961bfb301a50eab6ad",
+    "historical_bytes_preserved": true,
+    "updated_build_plan_sha256": "b5e6dc34b70b6e251e9d0a843d658455c0656c0c37b55d43b453b034442489f8"
+  }
+}

@@ -13,6 +13,8 @@ export interface MissionRequest {
   provider: Provider;
   case_id: CaseId;
   action_policy: ActionPolicy;
+  max_tool_calls?: number;
+  max_tokens?: number;
 }
 
 export interface MissionAccepted {
@@ -57,6 +59,45 @@ export interface CompleteData {
   } | null;
   budget: { read_calls: number; action_calls: number; case_calls: number; case_cap: number; worker_cap: number };
   trace: Trace | null;
+  dataset?: boolean;
+}
+
+export interface Session {
+  authentication_required: boolean;
+  authenticated: boolean;
+  csrf_token: string;
+}
+
+let csrfToken = "";
+export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.method && init.method !== "GET" && csrfToken) headers.set("X-CSRF-Token", csrfToken);
+  const response = await fetch(`${API_BASE}${path}`, { ...init, headers, credentials: "include" });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.error?.message ?? `HTTP ${response.status}`);
+  }
+  return response.json() as Promise<T>;
+}
+
+export function postJson<T>(path: string, payload: unknown, bearer?: string): Promise<T> {
+  return apiRequest<T>(path, { method: "POST", body: JSON.stringify(payload),
+    headers: { "Content-Type": "application/json", ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) } });
+}
+
+export async function session(): Promise<Session> {
+  const value = await apiRequest<Session>("/api/auth/session");
+  csrfToken = value.csrf_token;
+  return value;
+}
+
+export async function signIn(username: string, password: string): Promise<Session> {
+  await postJson("/api/auth/login", { username, password });
+  return session();
+}
+
+export function missionPath(id: string, dataset = false) {
+  return `/api/${dataset ? "datasets/" : ""}missions/${encodeURIComponent(id)}`;
 }
 
 /** True when the backend answers /health quickly; static deployments fall back to saved traces. */
@@ -76,23 +117,5 @@ export async function probeApi(timeoutMs = 2500): Promise<boolean> {
 }
 
 export async function submitMission(request: MissionRequest): Promise<MissionAccepted> {
-  const response = await fetch(`${API_BASE}/api/missions`, {
-    method: "POST", credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request),
-  });
-  if (!response.ok) {
-    let message = `HTTP ${response.status}`;
-    try {
-      const body = (await response.json()) as { error?: { message?: string; code?: string }; detail?: unknown };
-      message = body.error?.message ?? body.error?.code ?? JSON.stringify(body.detail ?? body);
-    } catch { /* keep the status text */ }
-    if (response.status === 401) message = "This server requires a login before live runs.";
-    throw new Error(message);
-  }
-  return (await response.json()) as MissionAccepted;
-}
-
-export function streamUrl(accepted: MissionAccepted): string {
-  return `${API_BASE}${accepted.stream_url ?? `/api/missions/${accepted.mission_id}/stream`}`;
+  return postJson<MissionAccepted>("/api/missions", request);
 }

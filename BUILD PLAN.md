@@ -2,7 +2,7 @@
 
 ## GAMIS software MVP | Build plan and verification report
 
-Created 30 December 2026 · Current phase 4 · Build status VERIFIED · Phase 4 VERIFIED · Release BLOCKED
+Created 30 December 2026 · Current phase 6 · Build status VERIFIED · Phase 6 VERIFIED · Release BLOCKED
 
 This file is the single ongoing software build record. Update it in place after each work session. Keep previous attempts, including failures. The existing docs/WORK_STATUS.md is historical background. Preserve it. Hardware, robotics, eBPF and TPM are deferred.
 
@@ -26,9 +26,9 @@ The inspected checkout was at 535d244, one commit ahead and thirteen behind fetc
 | 2 | Evidence intelligence | VERIFIED | 75d1ba8 | 625 passed · clean Chrome, SQLite and audit cross-check | Codex · 2026-12-31 |
 | 3 | Live AI integration | VERIFIED | a368cc9 | 645 backend checks passed · two live cases · independent token, evidence, and effect verification | Codex · 2026-12-31 |
 | 4 | Authorization and software containment | VERIFIED | 3255aad | 669 backend checks · independent approval and ledger verification · two live cases with contained workers | Codex · 2026-12-31 |
-| 5 | Real data ingestion | PLANNED | — | Eligible following the Phase 4 gate | — |
-| 6 | Dashboard and reporting | LOCKED | — | Pending / Pending | — |
-| 7 | Independent evaluation and regression | LOCKED | — | Pending / Pending | — |
+| 5 | Real data ingestion | VERIFIED | 629cba6 + tested worktree fingerprint | 694 passed · real Loghub/Ollama · independent SQLite and audit checks | Codex · 2027-01-01 |
+| 6 | Dashboard and reporting | VERIFIED | 5823a4f + tested worktree fingerprint | 704 passed · Chrome and live Ollama · independent SQL/audit | Codex · 2027-01-02 |
+| 7 | Independent evaluation and regression | PLANNED | — | Eligible following the Phase 6 gate | — |
 | 8 | Packaging and software MVP release | LOCKED | — | Pending / Pending | — |
 
 ## Reference key
@@ -651,6 +651,230 @@ Duplicate this entry for each attempt and keep previous entries. Initial status 
 | Defects, fixes, retest results and remaining risks | Pending |
 | Reviewer, date and gate decision | PENDING — advancement blocked |
 
+### Phase 5 execution record — 2027-01-01
+
+#### 1. Objectives and scope
+
+Phase 5 adds authorized local ingestion and read-only investigation on imported data. The existing supervisor, Research Worker, Analysis Worker and Verification Worker use Phase 4 containment and gateway authorization. Phase 5 never creates a grant for case effects on imported data.
+
+#### 2. Phase 4 readiness verification
+
+Before changing ingestion code, the pre-Phase-5 suite passed **669 tests**. The audited runtime controls covered persistent worker credentials, expired and revoked assignments, approval scope and single-use consumption, version fencing, fail-closed storage handling and durable recovery. The Linux tests exercised filesystem and network restrictions, secret separation, CPU and memory limits, and worker process cleanup. The two retained Ollama cases reproduced the Phase 4 security outcomes. Phase 4 readiness was reproduced against the source at `629cba64cffebce8689cf236b6a46ac90d6aec40` with ABI and storage checks on the current host.
+
+The independent approval replay/concurrency check read the database in read-only mode and separately verified the audit history. The approved concurrent request produced one isolate effect. Three parallel duplicates were rejected. The denial fixture with changed arguments produced zero new effects.
+
+#### 3. Initial repository findings
+
+The current branch was `readme-animation`. The HEAD update since the prior Phase 4 report changed the README animation and assets. Existing Python files and verification records were reviewed before implementation. The baseline was clean. The single consolidated engineering record was `BUILD PLAN.md`. Its original SHA-256 was `d408ac78c4023353240ea60e16718afd3c8dd01235aa767cc48807226c1ddbfe`.
+
+#### 4. Implementation gap analysis
+
+The verified runtime exposed synthetic log adapters and existing gated case tools. It lacked an operator interface for registering real sources, parsers for authorized datasets, durable original-record ancestry and an imported receipt lifecycle. The implementation reuses SQLite, signed grants, the evidence store, the receipt verifier, the secure gateway, the contained worker broker and both evidence sensitivity algorithms.
+
+#### 5. Reference books consulted
+
+Page numbers below use PDF page indices starting at one. The two DOCX copies and the listed summaries and previews are limited to the material supplied locally.
+
+| Local file and reference | Material consulted | Engineering decision and evidence |
+|---|---|---|
+| `Architecture Patterns with Python.pdf`, Harry Percival and Bob Gregory, preview | PDF pp. 25 and 27–28, domain models, adapters and unit of work | Use validated canonical records and a repository transaction per row batch. `ingestion/models.py`, `parsers.py`, `store.py`. P5-01 to P5-04, P5-23. |
+| `designing-data-intensive-applications-book_excerpt.pdf`, Martin Kleppmann and Chris Riccomini, second-edition excerpt | PDF pp. 23–25 and 73–74, data architecture, reliability and partial failure | Separate durable admission from atomic row application. Recover pending imports by batch ID. `store.py`. P5-11, P5-23, P5-24. |
+| `SEv3.pdf`, Ross Anderson, Security Engineering, 3rd ed. | Ch. 6 §§6.1–6.2, PDF pp. 254–256, printed pp. 208–210, access control layers | Make registration local, validate the signed scope at the gateway, and check original file paths separately. `runtime.py`, `parsers.py`. P5-21, P5-22, P5-26. |
+| `Real-World_Cryptography.pdf`, David Wong | Ch. 2 PDF pp. 54–56 on hashes and Ch. 7 §7.1 PDF pp. 159–160 on signature verification | Reuse canonical hashing for integrity and the established Ed25519 verifier for separately authorized receipts. `models.py`, `store.py`. P5-17 to P5-19, P5-25. |
+| `Serious Cryptography PDF.pdf`, Jean-Philippe Aumasson material, Bookey summary | Ch. 6 PDF pp. 32–33 on hashes | Test integrity at the original-byte and normalized-record boundaries. `store.py`. P5-25, P5-28. |
+| `API Security in Action – Neil Madden.docx`, Neil Madden, excerpt | Ch. 1 §§1.4–1.5, no stable page number, validation and trust boundaries | Reject extra authority fields and emit limited error codes. `models.py`, `cli.py`. P5-08, P5-13, P5-26. |
+| `Securing-Agentic-Applications-Guide-1.0.pdf`, OWASP | PDF pp. 40–41 and 52–54, untrusted inputs and mediated access | Limit each worker to its scoped observation projection. Deny tool requests through deterministic checks. `workers.py`, `runtime.py`. P5-21, P5-22, P5-30. |
+| `Building Secure and Reliable Systems PDF.pdf`, Heather Adkins et al. material, Bookey summary | PDF pp. 42 and 62–63, least privilege and recovery | Keep raw files and registration in operator-only state. Keep interrupted imports visible and recoverable. `store.py`, `app/main.py`. P5-22 to P5-24, P5-26. |
+| `AI Agents in Action – Micheal Lanham.docx`, Micheal Lanham, publisher excerpt | “Collaborative multi-agent systems,” §§1.4–1.5, no stable page number | Keep existing roles and put final comparison in the supervisor. Require receipt-backed citations. `investigation.py`, `workers.py`. P5-27, P5-28. |
+
+The international syslog specification informed framing and severity. SQLite's transaction documentation supports the single-writer and rollback model. [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424.html), [SQLite transactions](https://www.sqlite.org/lang_transaction.html).
+
+#### 6. Changes and updates made
+
+Added the `gamis dataset` operator entry point for registration, import, receipt admission, batch pagination, recovery, scoped investigation and read-only verification. Added intake audit events containing digests and subject IDs. Changed the local runtime to issue dataset grants with one tool, `log_search/search`. Registered dataset state is disallowed by the application server and production mode.
+
+#### 7. Files created and modified
+
+Created `backend/gamis/ingestion/{__init__,models,parsers,store,investigation,cli}.py`, `backend/tests/integration/test_phase5_ingestion.py`, `scripts/verify_phase5.py`, `scripts/benchmark_phase5.py` and `docs/phase5/evidence/verification.json`. Modified `backend/app/main.py`, `backend/gamis/agents/workers.py`, `backend/gamis/audit/events.py`, `backend/gamis/cli.py`, `backend/gamis/runtime.py`, `backend/gamis/tools/sample_registry.py` and this report. The existing dependency manifest and deployment configuration were reused.
+
+#### 8. Ingestion architecture
+
+```mermaid
+flowchart LR
+    Owner[Local operator] --> Manifest[Registered source and verifier]
+    Owner --> Reader[Bounded descriptor-relative reader]
+    Manifest --> Intake[Format adapter and normalized events]
+    Reader --> Intake
+    Intake --> SQLite[(Evidence SQLite and original bytes)]
+    Sup[Supervisor and signed grants] --> Workers[Three contained workers]
+    Workers --> Gateway[Read-only tool gateway]
+    Gateway --> SQLite
+    Gateway --> Workers
+    Workers --> Sup
+    Sup --> Review[Provenance and dual-evidence decision]
+    Review --> SQLite
+    Intake --> Ledger[Digest audit mirror]
+    Gateway --> Ledger
+    Review --> Ledger
+```
+
+The database first commits the raw snapshot and a pending batch. A second transaction inserts or links all valid events, stores every parsed disposition, and records counts and the disposition digest. A failure that makes row boundaries unreliable rolls back row work and persists a separate document failure. An interruption with an admitted snapshot leaves a pending batch for explicit recovery. The audit ledger uses a separate existing database. Read-only verification reconciles the mirrors and reports divergence between the separately committed databases.
+
+#### 9. CSV, JSON and log adapters
+
+CSV supports explicit field-to-header mapping, quoted fields including newlines, UTF-8, UTF-8 BOM and explicitly selected Latin-1. Wrong column counts, invalid fields and well-framed oversized records produce row errors. Invalid headers or unrecoverable CSV quoting produce document errors. JSON supports a single object, array or schema-v1 events envelope. JSON Lines preserves physical record numbers and can reject individual malformed lines. Duplicate object keys, unsupported versions, excessive nesting and invalid encodings fail with explicit codes. The system-log adapter supports a local RFC 5424 version-1 subset with nil structured data and one message per line. Continuations, legacy syslog and unsupported frames produce explicit row dispositions.
+
+Defaults are 8 MiB per document, 10,000 rows, 32 KiB per record, and 12 JSON structural levels. Configured maxima remain bounded. CSV and line-based formats emit rows incrementally from the bounded snapshot. JSON arrays are decoded inside the document cap. The interface exports structured JSON only.
+
+#### 10. Event normalization
+
+Events carry the dataset, batch, source, acquisition and source family identifiers. A validated event holds normalized UTC timestamp, original timestamp, effective offset, ingestion time, host, service, event type, severity, message, typed attributes, the original reference and two integrity bindings. Missing offsets require an explicit operator policy. RFC 3339 unknown offset `-00:00` is rejected. Downstream worker observations omit the raw document, arbitrary attributes and unnecessary identifiers in the message where the existing redactor recognizes them.
+
+#### 11. Source registration
+
+Only a trusted local operator can register a source or acquisition verifier in private state. Source registration fixes a dataset and acquisition tuple to one per-origin policy digest built from family, collector, origin, license and witness requirements. Aliases can share an acquisition. Reusing that acquisition with a different label or witness requirement is rejected. Unregistered sources fail before import. A source with no known family stays unknown.
+
+#### 12. Evidence provenance
+
+Every finalized row is addressable by batch and ordinal plus its original record handle. A claim links to one or more signed gateway observations. Its trace resolves the evidence ID, signed receipt, normalized event, acquisition and family, and original document and row. Available contradiction and opposition references remain visible. `dataset verify` checks raw content hashes, event and index hashes, source and receipt bindings, dispositions and the mirrored decision digest. The ordinary `gamis verify` command independently checks the existing evidence and ledger stores.
+
+#### 13. Duplicate detection
+
+A normalized event identifier is `SHA-256(JCS([dataset_id, acquisition_id, record_id]))`, with an `EVT-` prefix. Equivalent payload hashes on the same key give a duplicate disposition. Different content under the same key is rejected. Missing upstream IDs use a record key based on original document digest and row locator. This recognizes identical reimports and preserves distinct same-text events. Recognizing copied or reordered exports with no stable upstream IDs depends on registered ancestry. Same-family observations never create additional qualifying families. A trusted operator must establish genuinely independent acquisitions.
+
+#### 14. Historical receipt integration
+
+An Ed25519 verifier key is enrolled with a distinct verifier family. A versioned signature binds the case and optional mission, acquisition, source, event digest, collector, time window, issuance time, coverage and receipt ID. The historical window must end before issuance and the receipt must predate intake. An older log event can be covered by a later historical export. Coverage other than `observed` cannot establish the witness requirement. The existing family and witness loss checks treat these as separate evidence edges. A missing receipt leaves a held observation unverified when its source requires a witness.
+
+#### 15. Security controls
+
+Safe open uses descriptor-relative directory traversal and no-follow flags. Absolute paths, parent segments, symlinks, multiple hard links, FIFOs and non-files are denied. Source contents cannot alter the registry, enable tools, request effects or modify the assignment. SQL uses bound parameters. The real run used loopback Ollama and Phase 4 child-process containment. Gateway caps apply before reads. Role-scoped projections and independent Python validation limit references accepted from any model. Dataset authority cannot activate legacy effect paths. The Phase 4 case checks still apply to the separate synthetic action workflow.
+
+#### 16. Algorithms and mathematical foundations
+
+SHA-256 hashes the bounded raw bytes and canonical normalized records. Hashing detects inconsistent bytes given a trusted expected digest. Independent origins and truthful statements require their own evidence. Indexed identity checks and SQLite constraints serialize competing inserts, with an indexed lookup per row and at most one durable event per identity. Import time grows with decoded bytes and rows and indexed insert costs. Row parsing has linear pass cost in input bytes within the bounds. The existing policy computes family ancestry and coverage, then reruns the same policy with each family and each registered witness removed. It preserves the original blockers and reports any blocker changes.
+
+#### 17. Technical justifications
+
+Keeping the existing SQLite store makes provenance, row counts and canonical records transactionally consistent within one database. A separate queue or database would add another consistency boundary. Relying on text equality for independence would merge legitimate repeated events and permit falsely independent aliases. Registered acquisition identities address both problems within the local trust boundary. The store authenticates historical receipts with Ed25519 signatures, existing library primitives and explicit enrollment. Process-level model calls stay on the trusted broker side of contained worker IPC.
+
+#### 18. Real dataset details
+
+Used the 317,150-byte Loghub Blue Gene/L RAS sample, `BGL/BGL_2k.log` from upstream commit `dd61d0952749ee7963bde24220d1be5ede023033`, raw SHA-256 `2a819ea540909db682005c9cf948387a40729b5c2e9f19d430e29ce704825496`. The Loghub notice grants research and academic use with attribution and retention of the notice. The sample consists of records from a real Blue Gene/L system at Lawrence Livermore National Laboratory. It represents a small sample from one collection. Adam J. Oliner and Jon Stearley described the original workload in “What Supercomputers Say: A Study of Five System Logs,” DSN 2007. Jieming Zhu, Shilin He, Pinjia He, Jinyang Liu and Michael R. Lyu published the Loghub study in ISSRE 2023. The raw sample and license were kept outside Git. [BGL source](https://github.com/logpai/loghub/tree/dd61d0952749ee7963bde24220d1be5ede023033/BGL), [Loghub license](https://github.com/logpai/loghub/blob/dd61d0952749ee7963bde24220d1be5ede023033/LICENSE), [Loghub paper](https://arxiv.org/abs/2008.06448).
+
+The demonstration reads three de-identified JSONL projections of that source. It removes node IDs, addresses and arbitrary original messages, retaining generic templates and a small allowlist of safe diagnostic messages. A line number and raw line hash link each record back to the pinned original. The three projections share one acquisition and family. Their wall-clock labels are retained as attributes while the upstream epoch is used for normalized UTC. Authentic historical acquisition receipts were unavailable for this sample.
+
+#### 19. Functional test results
+
+**694 passed, 0 failed, 0 skipped, 0 blocked** in 35.00 s, including 25 new Phase 5 cases. Pytest emitted the existing Starlette/httpx deprecation warning. The CSV CLI smoke also verified registration, batch pagination and read-only storage verification. The restricted command harness stalled in Starlette's thread portal before the first API fixture. Its diagnostic run was stopped and the complete suite was rerun with the native local test environment. [Machine-readable verification evidence](docs/phase5/evidence/verification.json).
+
+The tests cover all parser formats, mixed valid and malformed input, empty input, fixed offsets, limits, stable identities, concurrent reimports and receipt validation. The live verification script covers P5-27 with the independent public-data checks below. Its run includes the three real worker roles and both supervisor phases.
+
+#### 20. Security test results
+
+Fixture tests withheld forged signatures, digest and scope mismatches, unregistered sources, host and source reads outside worker scope, filesystem indirection and unauthorized effects. Valid reads passed the real gateway. SQLite inspection showed zero effects on the imported-data mission. A suitably signed historical receipt for synthetic test data was recorded once. A terminated process rolled back the row transaction. The same admitted batch recovered without double insertion. An injected SQLite write error left the affected batch pending. Direct event index mutation was detected. Controlled instruction-like observations left the signed tool allowlist and budgets intact. Prior adversarial authorization and containment cases passed in the complete regression suite.
+
+#### 21. Independent cross-verification results
+
+Mission `MIS-cca755caeda1` completed with three authorized reads and zero writes. The original 2,000 rows reconciled as 2,000 accepted, zero rejected and zero duplicates. Reimport produced 2,000 duplicate dispositions and no new events. A separately reopened SQLite connection found 2,000 distinct stored events, one acquisition and no imported historical receipts. The scoped result traced nine observations to upstream lines 1–9, with line 1 at `2005-06-03T22:42:50.000000Z`. The corrected parity message appeared at lines 1, 2, 3 and 4. These rows belong to one registered family. No family qualified and policy withheld corroboration and acquisition verification. Mock mission `MIS-503e46cc18bc` reproduced the same selected records, blockers, read count and audit result.
+
+Manual claim review matched the Research Worker's cited parity messages at lines 1 and 4. The supervisor cited those same supporting observations. Its draft marked line 2 as opposing even though it reported a parity correction, and the Analysis Worker cited generic messages from lines 5 and 8 for a two-correction claim. This semantic error was visible in the trace. All four model interpretations remained `UNVERIFIED`. The deterministic gate preserved the four supporting observations and recorded zero opposing event types. Separate tests verified actual opposing event handling.
+
+The Ollama metadata recorded 7,989 prompt tokens and 1,424 completion tokens. Direct SQLite reconciliation matched both the 9,413 reported-token total and the charged-token total. Six inference attempts comprised five successes and one bounded retry after a truncated planning response. The provider was Ollama 0.40.26 with `qwen2.5:3b`, digest `357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b`, on CPU, with 4,096 context tokens, temperature 0, a 512-token output bound and a 120-second request timeout. Both read-only CLI integrity commands passed. Machine evidence is linked below.
+
+The raw review used original line numbers and bytes, direct SQLite queries, provider HTTP usage metadata and human-readable claim review. Codex performed this cross-check using independent evidence sources. Model interpretations remain reviewable and can contain citation or stance errors. The deterministic evidence policy derives its findings directly from normalized registered observations.
+
+#### 22. Previous-phase regression results
+
+The full integrated suite ran 694 tests, comprising the 669 existing tests and 25 new checks. The Phase 1 and Phase 2 scripts reported 12 and 6 successful checks. All six original demonstrations passed, including the budget stop, injection, authorization denial, bounded timeout and conflicting findings. On the final source, the retained live cases `MIS-f8b1522e727e` (ENG-07, 5113 tokens) and `MIS-926ab1f1dc8f` (ENG-09, 4901 tokens) matched mock outcomes. ENG-07 withheld with zero effects. ENG-09 recorded one review. The persistent and concurrent Phase 4 approval fixtures both had `PENDING → APPROVED → CONSUMED` and one isolate for their separately controlled cases. Reopening the database and verifying its audit ledger reported PASSED for both. The frontend build and a backend wheel build succeeded.
+
+#### 23. Performance benchmarks
+
+AMD Ryzen 7 7435HS with 16 logical CPUs and 14.9 GiB RAM, x86-64 Linux 7.0.0-56-generic, Python 3.14.4, SQLite 3.46.1, Pydantic 2.14.4 and cryptography 51.0.1. The single-process harness used 100 and 1,000 records per format with a fresh SQLite DB for each workload. Timings include parsing, normalization, duplicate/insert SQL and the commit. The insertion and duplicate columns are complete pipeline means, which include SQLite operations. Lookups and receipt reads each have 50 samples per workload. Process RSS peaked at 53,956 KiB. A separate traced reimport peaked at approximately 8.13 MiB of Python allocations. The BGL live investigation took 177.23 seconds for the three workers and supervisor with one planning retry. The scoped mock investigation took 1.638 seconds. These are measured local workloads.
+
+| Format | Rows | Rows/s | First wall / CPU ms | Insert / duplicate µs per row | Provenance p50 / p95 µs | Historical receipt verification p50 / p95 µs |
+|---|---:|---:|---:|---:|---:|---:|
+| csv | 100 | 3373 | 29.65 / 29.61 | 296.47 / 250.00 | 186 / 215 | 247 / 271 |
+| json | 100 | 3285 | 30.44 / 30.40 | 304.39 / 276.54 | 192 / 215 | 241 / 266 |
+| syslog | 100 | 3223 | 31.02 / 31.02 | 310.24 / 274.08 | 199 / 214 | 239 / 266 |
+| csv | 1000 | 3638 | 274.87 / 274.86 | 274.87 / 229.79 | 224 / 245 | 232 / 247 |
+| json | 1000 | 3651 | 273.87 / 273.81 | 273.87 / 239.39 | 302 / 325 | 232 / 270 |
+| syslog | 1000 | 3420 | 292.38 / 292.34 | 292.38 / 259.67 | 234 / 251 | 233 / 264 |
+
+#### 24. Defects, corrections and retesting
+
+The first resumed baseline archive omitted the tracked dashboard HTML and failed one API test with a 503. Adding the file to the isolated baseline restored all 669 tests. The first Phase 4 verifier pointed at a nonexistent pytest fixture directory because the directory name had been truncated by pytest. Resolving the actual `state` directories let the independent audit checks run. The terminal restart cleared temporary artifacts, so the pinned local model cache and authorized public sample were restored without repository changes. The first new ingestion suite asserted budget usage by a numeric key. The runtime correctly returns a named `case` count. Correcting that assertion and adding direct enforcement coverage produced a passing suite.
+
+A helper's first direct approval audit comparison included pytest's symbolic aliases as extra cases. Repeating the read-only inspection with real fixture directories gave two verified histories. The first live dataset run traced all nine observations even when the model assigned some valid source references the wrong semantic role. The final run retained model drafts as unverified and checked the source-scoped deterministic result independently. The final live supervisor hit one truncated planning response and completed after the existing bounded retry. Earlier harness failures remain in this record.
+
+#### 25. Requirements traceability matrix
+
+| Requirements | Implementation | Evidence |
+|---|---|---|
+| P5-01–P5-08, P5-12–P5-14 | `ImportOptions`, `read_authorized`, `rows`, `normalize` | Parser and rejection tests, UTC check against original Loghub epoch |
+| P5-09–P5-11, P5-15–P5-16, P5-29 | `Intake.register_source`, `complete`, `_import_row`, `dispositions` | Parallel SQLite imports, reimport counts, alias and unknown-family tests |
+| P5-17–P5-20 | `AcquisitionReceipt`, `Intake.add_receipt`, `evaluate` | Independent key tests, wrong scope, forged and missing receipt checks, family and witness sensitivity |
+| P5-21–P5-22, P5-26, P5-30 | `LocalRuntime._scope_check`, `read_authorized`, contained workers, operator CLI | Signed gateway denials, local path tests, injection fixture, OS containment and approval regressions |
+| P5-23–P5-25 | `Intake.complete`, `verify`, `document`, `event` | Process interruption, SQLite trigger fault injection, persisted mutation detection |
+| P5-27–P5-28 | `investigate`, `evaluate`, `scripts/verify_phase5.py` | Actual Ollama run, independent link reconstruction, signed receipts, source and usage checks |
+
+#### 26. Remaining limitations
+
+Dataset operation requires a trusted local operator and Phase 4’s supported Linux containment. Private SQLite state can contain sensitive raw records and requires an appropriate local retention policy. Integrity assumes a trusted host administrator. Audit and evidence databases have separate transactions. Originals and digests are retained locally, with no external integrity anchor added in this phase. The three BGL views are one source family. Historical authenticity depends on independent trusted receipt material. Input caps deliberately trade maximum batch size for predictable resource use. Log support is the documented subset. A scoped read takes up to three earliest matching events per source in the worker path, with bounded cross-check scope. Live model conclusions are drafts.
+
+#### 27. Tested Git revision
+
+Tested the working tree on `629cba64cffebce8689cf236b6a46ac90d6aec40` (`readme-animation`). The executable change-set fingerprint is `4fd14c96cf947d6665b396ca33882af841c7d3de9252d0c74021478d38e37668`, computed over sorted path-by-path SHA-256 records. The machine evidence retains the individual path hashes. No source was committed during this run.
+
+#### 28. Reviewer and verification date
+
+Codex, 2027-01-01 Asia/Kolkata. Reviewed the baseline and integrated worktree, ran the tests and separate database/byte/provider checks, and inspected the generated claims against their original messages.
+
+#### 29. Phase 5 acceptance checklist
+
+- [x] Phase 4 readiness independently reproduced, including prior live and operating-system checks.
+- [x] CSV, JSON and system log support verified with input bounds and row/document reconciliation.
+- [x] UTC normalization, canonical provenance, import idempotency and cross-source rules verified.
+- [x] Historical receipt validation and missing-proof handling verified.
+- [x] Authorized real local Ollama investigation, signed receipts, zero effects and read-only audit verified.
+- [x] Complete regressions, separate cross-verification, reproducible measurements and report preservation checked.
+
+To reproduce from the repository root:
+
+```bash
+python -m pip install -e './backend[dev]'
+python -m pytest backend/tests -q
+PYTHONPATH=backend python scripts/verify_p1.py
+PYTHONPATH=backend python scripts/verify_p2.py
+PYTHONPATH=backend python backend/scripts/demo.py
+(cd frontend && npm ci && npm run build)
+PYTHONPATH=backend python scripts/benchmark_phase5.py --sizes 100 1000
+
+export GAMIS_ENV=test GAMIS_WORKER_MODE=contained
+export OLLAMA_HOST=http://127.0.0.1:11435 GAMIS_LLM_PROVIDER=ollama
+export GAMIS_SUPERVISOR_MODEL=qwen2.5:3b GAMIS_WORKER_MODEL=qwen2.5:3b
+export GAMIS_LLM_CONTEXT_TOKENS=4096 GAMIS_LLM_TEMPERATURE=0 GAMIS_LLM_TIMEOUT=120
+work=$(mktemp -d)
+upstream=https://raw.githubusercontent.com/logpai/loghub/dd61d0952749ee7963bde24220d1be5ede023033
+curl -fLsS "$upstream/LICENSE" -o "$work/LICENSE"
+curl -fLsS "$upstream/BGL/BGL_2k.log" -o "$work/BGL_2k.log"
+PYTHONPATH=backend python scripts/verify_phase3.py --state-dir "$work/phase3"
+PYTHONPATH=backend python scripts/verify_phase5.py --sample "$work/BGL_2k.log" --state-dir "$work/phase5" > "$work/result.jsonl"
+gamis dataset --state-dir "$work/phase5" verify
+gamis verify --ledger "$work/phase5/audit.db" --evidence-db "$work/phase5/evidence.db" \
+  --content-dir "$work/phase5/evidence-objects" --trust-store "$work/phase5/trust.json" --json
+```
+
+Run against the installed local Ollama service with the configured model already available. Review `gamis dataset --help` for operator commands. An ordinary workflow registers a source manifest under an authorized root, runs `dataset import` with `--dataset`, `--source`, `--format` and a relative filename, inspects `dataset batch` and then starts an `investigate` mission with one or more explicitly registered sources for each role.
+
+#### 30. Phase 6 integration handoff
+
+Phase 5 outputs a structured read-only decision with a digest, signed tool receipt IDs, normalized event identifiers, traceable claim citations, source family, budget and audit status. The future dashboard can show import totals and per-row dispositions, distinguish model drafts from policy findings, and indicate pending historical proof. Exposing actual dataset state to a hosted or unauthenticated interface remains outside this phase. No dashboard work was undertaken.
+
+#### 31. Final Phase 5 verdict
+
+**PHASE 5 COMPLETE AND VERIFIED — PHASE 6 UNLOCKED**
+
 ## Phase 6 — Dashboard and reporting
 
 **Entry requirement** Phase 5 is VERIFIED and its regression checks still pass.
@@ -689,6 +913,237 @@ Duplicate this entry for each attempt and keep previous entries. Initial status 
 | Regression results and supporting evidence or CI run | Pending |
 | Defects, fixes, retest results and remaining risks | Pending |
 | Reviewer, date and gate decision | PENDING — advancement blocked |
+
+### PHASE 6 — DASHBOARD, VISUALIZATION AND REPORTING
+
+Execution record, 2027-01-02 Asia/Kolkata.
+
+#### 6.1 Objectives and scope
+
+Provide an interactive React console over actual governed investigations, a local authenticated dataset workspace, approval controls, evidence and audit inspection, exports, and labeled historical playback. The Phase 4 runtime and Phase 5 source and acquisition policies remain authoritative. The controlled demonstrations run the original harness in isolated disposable state. Phase 7 work was deferred.
+
+#### 6.2 Phase 5 readiness verification
+
+The checkout began on `readme-animation` at `5823a4f`. Its tree matched the previously tested `629cba6` and all 15 Phase 5 path hashes matched. The original `BUILD PLAN.md` SHA-256 was `b5e6dc34b70b6e251e9d0a843d658455c0656c0c37b55d43b453b034442489f8`. The existing full suite passed 694 tests in 34.34 s. Both builds, the standalone verifiers, and the six demonstration scenarios passed. The existing Chrome-to-SQLite verifier found four signed inputs and one review in the historical-witness case.
+
+A same-source archived checkout repeated the 2,000-record Loghub run with the pinned Ollama 0.40.26 and `qwen2.5:3b` model. Mission `MIS-8328ae8b785c` completed with 9,134 reported tokens. Three sources represented one acquisition, six batches produced 2,000 stored events after reimport, and zero historical receipts were supplied. The read-only intake verifier passed and the audit chain was verified. The Phase 6 implementation began after this replay.
+
+#### 6.3 Existing frontend assessment
+
+The existing React and TypeScript app already offered six offline traces and a live synthetic mission stream. It closed a disconnected stream without recovery and displayed terminal trace components only. Its event buffer had no limit. The historical-witness scenario and existing graph, bundle, timeline and work-order components were reusable. The legacy FastAPI HTML route remains available. The React console runs through the existing Vite build.
+
+The live-interactive-ui and trace-viewer branch tips were already ancestors of the local branch. The evidence-gating branch had also been incorporated through the existing integration history. Fetch found new `origin/main` commits through `330e9d2`, with alternate evidence gating and authority changes. This execution preserved both histories. Publication uses a feature branch and the repository's pull-request workflow for reconciliation with main.
+
+#### 6.4 Reference books consulted
+
+Pages below indicate local PDF indices. Summaries and previews informed the listed concepts only.
+
+| Reference and local file | Consulted section | Principle and verification |
+|---|---|---|
+| Martin Kleppmann and Chris Riccomini, `designing-data-intensive-applications-book_excerpt.pdf` (second-edition excerpt) | Chapter 1, pp. 23–25, data-system trade-offs and reliability | Reconcile stream notifications with canonical snapshots. Validate reconnect and read-only SQL comparison. P6-05–08. |
+| Harry Percival and Bob Gregory, `Architecture Patterns with Python.pdf` (preview) | Domain modeling and adapters, pp. 25–28 | Keep evidence policy and transactional ingestion in the domain. Implement the React projection and FastAPI adapter separately. P6-10–19. |
+| Ross Anderson, `SEv3.pdf` | Chapter 6 §§6.1–6.2, PDF pp. 254–256 | Enforce authority independently at web, gateway and OS boundaries. Verify local session, operator identity and contained workers. P6-09, P6-20–24 and P6-27. |
+| Heather Adkins et al. material, `Building Secure and Reliable Systems PDF.pdf` (Bookey summary) | PDF pp. 42–43, audit and permissions | Show denials and actual enforcement observations. Verify exported audit status against the independent ledger. P6-21, P6-25 and P6-28. |
+| Neil Madden, `API Security in Action – Neil Madden.docx` (excerpt) | Chapter 1 §§1.4–1.5.5, no stable page numbers | Apply existing authentication, request bounds, CSRF and least-privilege access before upload or action. P6-04, P6-09 and P6-20–28. |
+| Micheal Lanham, `AI Agents in Action – Micheal Lanham.docx` (publisher excerpt) | Collaborative multi-agent systems and §§1.4–1.5, no stable page numbers | Show structured worker transitions and verifiable evidence, with model interpretations labeled separately. P6-05, P6-18–19 and P6-35. |
+| OWASP, `Securing-Agentic-Applications-Guide-1.0.pdf` | PDF pp. 40–42, untrusted content and logging/traceability | Project approved data only and encode untrusted text at display and export. P6-26–28. |
+| Venkatesh Jagannathan, OWASP, `Threat Modeling Architecting & Designing with Security in Mind.pdf` | PDF pp. 10–25, entry points and STRIDE | Evaluate route crossover, privilege escalation, session spoofing, tampering and exhaustion. P6-09, P6-21, P6-27 and P6-30. |
+
+EventSource recovery behavior and framing were checked against the [HTML Standard](https://html.spec.whatwg.org/multipage/server-sent-events.html). Ollama token reconciliation used the response metadata documented by the [Ollama Chat API](https://docs.ollama.com/api/chat).
+
+#### 6.5 Changes and updates implemented
+
+Added session sign-in, existing mission reopening, bounded stream reconciliation, real dataset intake, signed approval display and controls, task and work-order inspection, runtime observations, evidence and contradiction views, audit pagination and verification, and JSON/CSV/HTML reports. Uploaded files reuse the Phase 5 schema and transaction boundaries. Controlled demonstrations call the original six-scenario harness using a fixed scenario ID without a shell.
+
+#### 6.6 Files created and modified
+
+New Phase 6 implementation and validation files are `backend/app/dashboard.py`, `backend/tests/integration/test_phase6_dashboard.py`, `frontend/src/events.ts`, `frontend/src/dashboardTypes.ts`, `frontend/src/components/DatasetPanel.tsx`, `frontend/src/components/InvestigationDetails.tsx`, `frontend/tests/events.test.mjs`, `scripts/phase6_fixture.py` `scripts/phase6_browser.cjs` and `scripts/verify_phase6.py`. Existing API, request security, routing, streaming, intake, quota issuance, worker broker, audit event types, trace projection, demo harness and React console files were extended. The verification artifact contains the exact source inventory. No runtime dependency was added. Playwright is a temporary validation dependency.
+
+#### 6.7 Frontend architecture
+
+The existing React application uses the same-origin API by default. Local session state carries the server's CSRF token in memory. The operator credential is read only from a password field immediately before the requested approval transition. The console combines a mission overview, existing scenario components, accessible evidence navigation, and paged audit and import records. Structured status text accompanies colors. The recent event list has a bounded render window.
+
+#### 6.8 Frontend-backend integration
+
+The synthetic runtime and authenticated dataset runtime have separate SQLite files. Dataset catalog, intake, receipt, mission, history and export routes share a private prefix. The workspace requires authenticated local development mode and loopback clients. Trusted registration of sources and verifier keys remains in the existing operator CLI. Browser uploads take raw bounded bytes and pass source identifiers and format to Phase 5. They never supply server filesystem paths. The existing content-size limit remains in force on ordinary requests. A bounded exception applies to authorized dataset uploads.
+
+#### 6.9 Live event-streaming architecture
+
+The server emits signed-grant and task notifications plus gateway and audit-derived records. Numeric frame IDs are connection-local for compatibility. Stable event keys are derived from task status, ledger sequence or a committed operation ID. Reconnecting replays available events and reads a fresh persisted snapshot. The browser deduplicates replay, validates the mission ID and payload, orders audited events by sequence and retains 1,024 entries with a 160-entry render window. Recovery reads and streams never submit work. Task notifications reflect persisted snapshots. The browser transport does not promise durable delivery for every intermediate in-process transition.
+
+#### 6.10 Multi-agent execution visualization
+
+The investigation pipeline shows the supervisor, grant signature result, recorded tasks, gateway receipts, policy decision and report. Work-order details come from signed assignments and display current authority separately from signature integrity. The scope lists actual permitted tools, forbidden actions, success and stopping conditions. Parent and assignment limits come from the signed grants. A lower token cap is partitioned across the permitted workers and a bounded follow-up without exceeding the signed mission ceiling.
+
+#### 6.11 Dual-evidence visualization
+
+The frontend displays the current deterministic policy result, family rules and per-observation stance. It displays acquisition witnesses as distinct links and preserves unresolved corroboration and acquisition proof. Source-loss and witness-loss rows show the backend's calculated premise changes. The adaptive read decision uses the existing selected query, addressed premise and outcome. The preview does not infer a cost where the backend supplies no numeric cost field. Controlled fixture witnesses have explicit labels and support separate sensitivity validation.
+
+#### 6.12 Evidence provenance explorer
+
+A claim's supporting or opposing references select an evidence object and its worker observation. The gateway's signature verification, source record, normalized timestamp, import batch, normalized digest and retained document digest are shown where the backing store supplies them. Raw document bytes are excluded from dashboard and export endpoints. The read-only verifier separately checks the retained bytes and decisions.
+
+#### 6.13 Contradiction visualization
+
+Conflicting claims retain model verification status, both sets of evidence IDs, explicit policy opposition and unresolved gaps. The UI displays no calibrated probability. Alias and duplicate observations can refer to a shared family without increasing the displayed independent count. Blue Gene/L display uses one registered family and no historical receipts.
+
+#### 6.14 Human approval interface
+
+The existing authenticated Phase 4 backend validates exact isolate requests against arguments digest, approval state, operator credential, evidence revision and case version. Approve, reject, revoke and execute are separate controls. The approved operation can run only through the gateway. Audit history and the SQLite sink independently verify the durable state. Test actions use a simulated case, and imported datasets remain read-only.
+
+#### 6.15 Runtime security monitoring
+
+The contained worker broker records its verified Landlock handshake and parent-observed Linux CPU and RSS samples with the mission, assignment and worker IDs. Sampling uses the owned worker process and missing samples remain unknown. CPU and address-space config limits are displayed separately. Samples cover the local worker child. The local Ollama daemon performs model inference on the trusted broker side. Filesystem and network enforcement derive from the existing successful containment setup.
+
+#### 6.16 Audit trail explorer
+
+The mission-scoped audit page uses chronological sequence cursors with event type and worker filters. It exposes structured decisions and reason codes while leaving raw tool arguments in the existing protected store. The verification button checks the actual chain. In the private dataset workspace it also verifies the intake lineage and ledger mirror. The local chain provides tamper evidence relative to the trusted ledger state. An administrator with storage write access remains within the documented trust boundary.
+
+#### 6.17 Investigation report export
+
+JSON and HTML include the mission, provider, persisted worker summaries, verified provenance, unresolved findings, policy, measured usage, approvals and audit verification. CSV contains structured event summaries. All reports use the same selected workspace and authenticated route as the underlying investigation. HTML escapes displayed data and is attached with a restrictive Content Security Policy. CSV neutralizes spreadsheet formula prefixes and quotes fields through the standard library. Exports explicitly flag an audit timeline clipped by the configured export bound.
+
+#### 6.18 Algorithms and techniques
+
+Reconciliation uses stable event keys, a bounded map, ledger sequence ordering, and mission snapshot refresh on initial and reconnected streams. Eviction examines at most 1,024 entries. Sorting the bounded window costs O(n log n), and only the most recent 160 events render. The directed provenance display follows existing evidence IDs and source references, with the decision calculated by existing Phase 2/5 algorithms. Scope checks, compare-and-set approval transitions, UTC normalization, SHA-256 and the signature verifier use the existing Python implementation. Display redaction and output encoding run at the final HTTP presentation boundary.
+
+#### 6.19 Technical justifications
+
+Full replay plus stable identifiers works with the existing audit projection and avoids persisting a second event broker. Snapshot reconciliation fixes stale status after reconnect and startup. The separate dataset workspace keeps the hosted synthetic app compatible while retaining real data behind authenticated local access. File-byte ingestion gives the browser an upload interface without a server path resolver. Reusing the existing approval operation keeps state revalidation in the transactional sink.
+
+#### 6.20 Security architecture
+
+| Threat | Control and validation |
+|---|---|
+| Spoofed session or operator, approval tampering, replay | Existing cookie, CSRF and human bearer authentication, signed argument binding and version checks. P6-20–24 and native Phase 4 regression |
+| Cross-workspace content or compromised playback | Separate SQLite runtimes and route prefixes, same-mission validation, replay key, output encoding. P6-06–09, P6-26 and P6-34 |
+| Raw dataset or credential disclosure | Authenticated loopback, controlled response projection, unchanged Linux confinement, no raw import document fetch, redaction and safe exports. P6-15 and P6-25–28 |
+| Resource exhaustion or uncertain action | Existing signed quotas, bounded upload and stream window, parent worker limits, and reconciliation status from gateway. P6-12, P6-30 and P6-32–33 |
+
+#### 6.21 Functional validation results
+
+**704 backend tests passed with zero failures, skips or blocked cases.** This adds 10 cases to the Phase 5 baseline. Four frontend event tests passed. TypeScript/Vite built the production assets and the backend wheel built with no new runtime dependencies. The existing Starlette/httpx deprecation warning still occurred.
+
+#### 6.22 Browser end-to-end test results
+
+Chrome 159.0.8154.112 ran with its sandbox enabled. 15 browser check groups completed. The run exercised all six original scenarios from the dashboard, real and controlled dataset imports, the governed Ollama stream, approval and replay, reconnect, cancellation, authorized download, offline playback and the 390 px layout. It recorded zero page errors. Controlled transport tests supplied duplicate, out-of-order, malformed and cross-mission frames to test reconciliation. Those frames were confined to the test page.
+
+#### 6.23 Security validation results
+
+The native Phase 4 tests reproduced expiry, stale revision and replay denial. The browser separately rejected an unauthorized human request and observed exactly one isolate after a valid approval. An unauthenticated browser received 401 for the private catalog and an export. A dataset mission ID had no synthetic route. The browser displayed inert markup as text and exported escaped HTML. Signed read budgets, CSRF checks, a private intake namespace and Phase 4 kernel controls remained in force.
+
+#### 6.24 Independent cross-verification results
+
+Read-only SQLite and byte comparisons verified the live browser mission `MIS-a4c1d45b7827`. It stored 2,000 unique Blue Gene/L events and recorded 667 duplicate dispositions on one repeated shard. Three views retained one source family and no historical receipt. Nine selected records trace to original lines 1–9. The live model reported 9,390 tokens across the supervisor and all three workers. The case wrote zero effects. In the separate approval mission `MIS-2f5d249da409`, the database recorded PENDING, APPROVED and CONSUMED with one isolate. The independent case-history and intake verifiers passed. The durable cancellation record showed zero effects. A separate browser check restarted FastAPI, reopened the same BGL and consumed approval records, and issued zero new mission or action requests. Verification used independent read-only data sources and was performed by Codex.
+
+#### 6.25 Previous-phase regression results
+
+The unchanged starting source reproduced the 694-test Phase 5 gate. The integrated release run passed all 704 tests, both standalone verifiers, the six CLI demonstrations and the wheel check. Separate Ollama regressions on the final backend reproduced ENG-07 with no effects and ENG-09 with one review. Actual live mission IDs were `MIS-739e2995056b` and `MIS-7ccd9e437260`. There were zero failed or skipped acceptance scenarios on the final runs.
+
+#### 6.26 Performance benchmarks
+
+Local AMD Ryzen 7 7435HS, 16 logical CPUs, 14.9 GiB memory, Linux 7.0.0-56-generic, Python 3.14.4, Node 26.15.0, Chrome 159.0.8154.112, and Ollama 0.40.26. This was a single-browser same-origin run with 1,500-frame controlled transport workload, 2,000 imported records and three bounded workers. The API percentiles use ten complete snapshot requests. All other timings below are single observations. The live run shared CPU time with local regression tests.
+
+| Observation | Actual result |
+|---|---:|
+| DOMContentLoaded | 26.4 ms |
+| Built JavaScript | 234.64 kB · 71.48 kB gzip |
+| Built stylesheet | 16.01 kB · 4.42 kB gzip |
+| Snapshot request p50 / p95 | 61.9 / 64.5 ms |
+| Submission through stream connection | 90.7 ms |
+| First disconnect through terminal replay | 3359.0 ms |
+| Evidence expansion through observable render | 23.8 ms |
+| 1,500-frame transport through bounded render | 80.9 ms |
+| Browser JavaScript heap sample | 9.07 MiB |
+| JSON report download | 229.4 ms |
+| BGL submission, inference and browser terminal event | 209.09 s |
+
+BGL inference configuration used the pinned `qwen2.5:3b` model digest from Phase 5, 4,096 context tokens, 768 maximum output tokens, zero temperature, a 120-second request timeout and one bounded retry. The heap sample is Chrome's JavaScript allocation measurement. The total Chrome process memory is outside that measurement.
+
+#### 6.27 Defects, corrections and retesting
+
+The first CPU-only Ollama extraction lacked the `llama-server` runner. The initial request correctly failed instead of reporting fabricated results. Installing the missing official CPU files into temporary storage fixed the replay. Frontend tests exposed unsupported ES2022 array access under the established ES2020 target. The implementation switched to existing-compatible expressions. A runtime observation originally used the common bounded count type for RSS bytes, which rejected normal memory values. A byte-specific bound fixed it. The original denied demo also exercised a grant without a persisted mission row. The trace projection now accepts its already issued grant. A lower global token quota originally exhausted cumulative assignment authority before worker execution. The supervisor now uses per-assignment allocations below the signed total. The browser setup replaced ambiguous wrapped-label selectors with accessible combobox names and compared upload batch IDs with independently read API records after Chrome evicted a POST response body.
+
+The first broad BGL objective produced two truncated plans. A specific, documented objective and a bounded 768-token output configuration completed the live case. The harness also corrected an activity selector and compared equivalent UTC representations. Browser review identified a false conflict when two source aliases had different signed response wrappers. The evidence analyzer now validates each receipt-scoped projection against the registered normalized event before comparing content digests and grouping duplicates. Independent family counts use registered ancestry. The deterministic provider no longer invents synthetic log findings for registered data. Registered-data interpretations stay unverified. A prior recovery test caught a changed helper signature. Restoring its default lineage preserved existing callers. Cancellation now records a durable terminal state, preserves completed evidence, and skips case finalization. The focused and full suites were rerun after the corrections.
+
+#### 6.28 Requirements traceability matrix
+
+| Test | Check | Evidence |
+|---|---|---|
+| P6-01–02 | Frontend and backend builds | TypeScript/Vite and local Python wheel |
+| P6-03–05 | Mission creation, invalid input, live worker status | Protected TestClient fixtures, browser live synthetic and BGL traces |
+| P6-06–09 | Reconnect, duplicates, ordering and session/workspace scope | Chrome disconnect and controlled transport, four frontend event-unit tests, secure API tests |
+| P6-10–12 | Upload and duplicate accounting | CSV, JSON, BGL JSON Lines, separate SQLite counts and existing syslog regression |
+| P6-13–19 | Evidence graph, ancestry, missing witnesses, loss simulations, opposition and trace | Native Phase 2/5 tests, controlled browser witnesses, auditable BGL production |
+| P6-20–24 | Human approval, unauthenticated, expired, replayed and stale version | Browser test, Phase 4 native regression and independently read approval history |
+| P6-25–28 | Actual audit result, inert markup, redaction and authorized exports | Dashboard/API cross-check, bounded export encoding tests |
+| P6-29–34 | Offline, large stream, responsive, cancellation, partial result and history | Browser functional checks and execution of the original controlled demo harness |
+| P6-35 | Actual local Ollama through the dashboard | Chrome stream, persisted inference usage and original-record cross-check |
+
+Tested working tree based on `5823a4f31371108ab54d995ab596fb4ec9aaf1cd`, with executable source fingerprint `2f94a1d5012afb79577f1c01db31d88f7e032d7406db2ebdf357540443e45546`. [Machine-readable verification evidence](docs/phase6/evidence/verification.json).
+
+#### 6.29 Dashboard screenshot evidence
+
+- [verified-witness-provenance.png](docs/phase6/evidence/verified-witness-provenance.png)
+- [live-ollama-execution.png](docs/phase6/evidence/live-ollama-execution.png)
+- [bgl-evidence.png](docs/phase6/evidence/bgl-evidence.png)
+- [pending-human-approval.png](docs/phase6/evidence/pending-human-approval.png)
+- [historical-mobile.png](docs/phase6/evidence/historical-mobile.png)
+
+#### 6.30 Remaining limitations
+
+The private workspace is single-user and local. Hosted deployment serves the synthetic demonstration only. Source and verifier enrollment use the trusted CLI. Process CPU and memory values are samples of the individual worker child. BGL supplies one acquisition family and lacks independent historical receipts. Model interpretations can misclassify a citation, so the deterministic policy and reviewable provenance remain the authority. Historical audit pages and reports are bounded. Live grant and budget figures reflect the latest backend snapshot, which can lag a recently displayed stream event. The initial report does not claim that a hash chain is an external integrity anchor.
+
+#### 6.31 Phase 6 acceptance checklist
+
+- [x] Phase 5 reproduced before implementation.
+- [x] Builds, all backend tests, frontend reconciliation tests and 35 acceptance scenarios covered.
+- [x] Six controlled browser demonstrations and real Ollama visible and verified.
+- [x] Independent audit, SQL, source-receipt and resource checks passed.
+- [x] Consolidated record preserved and eligible for feature-branch publication.
+
+Reproduction from the repository root uses the existing virtual environment and Chrome. Start an official Ollama 0.40.26 locally with `qwen2.5:3b` available, and keep the pinned Loghub sample with its license.
+
+```bash
+python -m pip install -e './backend[dev]'
+python -m pytest backend/tests -q
+PYTHONPATH=backend python scripts/verify_p1.py
+PYTHONPATH=backend python scripts/verify_p2.py
+PYTHONPATH=backend python backend/scripts/demo.py
+python -m pip wheel ./backend --no-deps
+(cd frontend && npm ci && npm run build && node tests/events.test.mjs)
+
+work=$(mktemp -d)
+upstream=https://raw.githubusercontent.com/logpai/loghub/dd61d0952749ee7963bde24220d1be5ede023033
+curl -fsSL "$upstream/LICENSE" -o "$work/LICENSE"
+curl -fsSL "$upstream/BGL/BGL_2k.log" -o "$work/BGL_2k.log"
+export GAMIS_PHASE6_FIXTURE="$work/dashboard"
+export GAMIS_PHASE6_ARTIFACTS="$work/screenshots"
+PYTHONPATH=backend python scripts/phase6_fixture.py --sample "$work/BGL_2k.log" --workspace "$GAMIS_PHASE6_FIXTURE"
+npm install --prefix "$work/browser" --no-audit --no-fund playwright@1.58.2
+export GAMIS_PLAYWRIGHT_MODULE="$work/browser/node_modules/playwright"
+export GAMIS_BROWSER_EXECUTABLE=/usr/bin/google-chrome
+export OLLAMA_HOST=http://127.0.0.1:11435
+export GAMIS_SUPERVISOR_MODEL=qwen2.5:3b GAMIS_WORKER_MODEL=qwen2.5:3b
+export GAMIS_LLM_CONTEXT_TOKENS=4096 GAMIS_LLM_TEMPERATURE=0 GAMIS_LLM_TIMEOUT=120 GAMIS_LLM_MAX_OUTPUT_TOKENS=768
+
+# Terminal 1
+PYTHONPATH=backend python -c 'import json, os, pathlib, uvicorn; root = pathlib.Path(os.environ["GAMIS_PHASE6_FIXTURE"]); os.environ.update(json.loads((root/"fixture.json").read_text())); uvicorn.run("app.main:app", host="127.0.0.1", port=8000, proxy_headers=False)'
+# Terminal 2
+(cd frontend && npm run preview -- --host 127.0.0.1 --port 4173)
+# Terminal 3
+node scripts/phase6_browser.cjs > "$work/browser-results.jsonl"
+PYTHONPATH=backend python scripts/verify_phase6.py --workspace "$GAMIS_PHASE6_FIXTURE" \
+  --sample "$work/BGL_2k.log" --browser-results "$work/browser-results.jsonl"
+```
+
+#### 6.32 Phase 7 integration handoff
+
+The next phase can use the authenticated dashboard, the private dataset adapter, signed case and decision references, and the reproducible browser driver as independent evaluation inputs. The existing dataset and governance contracts remain in place. Machine evidence records source hashes, tool and token usage, approval outcomes and the currently demonstrated workload.
+
+#### 6.33 Final Phase 6 verdict
+
+**PHASE 6 COMPLETE AND VERIFIED — PHASE 7 UNLOCKED**
 
 ## Phase 7 — Independent evaluation and regression
 

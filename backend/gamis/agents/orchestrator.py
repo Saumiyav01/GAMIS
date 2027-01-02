@@ -381,13 +381,18 @@ class MissionStore:
 
     def finish(self, report: InvestigationReport, now: datetime) -> None:
         with self._lock, immediate_transaction(self._conn):
+            cancelled = self._conn.execute("SELECT cancel_requested FROM missions WHERE mission_id=?",
+                                           (report.mission_id,)).fetchone()
+            if cancelled is not None and cancelled[0]:
+                report = report.model_copy(update={"status": "cancelled"})
             self._conn.execute("UPDATE missions SET status=?,report_json=?,failure=NULL,updated_at=? "
                                "WHERE mission_id=?",
                                (report.status.upper(), report.model_dump_json(), now.isoformat(), report.mission_id))
 
     def fail(self, mission_id: str, now: datetime, error: str) -> None:
         with self._lock, immediate_transaction(self._conn):
-            self._conn.execute("UPDATE missions SET status='FAILED',failure=?,updated_at=? WHERE mission_id=?",
+            self._conn.execute("UPDATE missions SET status=CASE WHEN cancel_requested THEN 'CANCELLED' ELSE 'FAILED' END,"
+                               "failure=CASE WHEN cancel_requested THEN cancel_reason ELSE ? END,updated_at=? WHERE mission_id=?",
                                (error[:1000], now.isoformat(), mission_id))
 
     def mission(self, mission_id: str) -> dict[str, Any]:
@@ -676,8 +681,9 @@ class MissionOrchestrator:
             executor.shutdown(wait=True, cancel_futures=True)
 
         ordered = tuple(reports[t.task_id] for t in plan.tasks if t.task_id in reports)
+        cancelled, _ = self.store.cancel_requested(grant.mission_id)
         followup: MissionTask | None = None
-        if (not is_source_scoped(grant.authorized_scope) and self.supervisor.should_request_followup(ordered)
+        if (not cancelled and not is_source_scoped(grant.authorized_scope) and self.supervisor.should_request_followup(ordered)
                 and not any(task.task_id == "followup-verification-gap" for task in plan.tasks)
                 and time.monotonic() - started < min(
                     self.mission_timeout, grant.global_resource_limits.max_wall_clock_seconds)):
@@ -709,9 +715,16 @@ class MissionOrchestrator:
                 self.store.set_task(grant.mission_id, followup.task_id, "COMPLETED", self.clock(), report=report)
                 self._checkpoint(grant)
         ordered = tuple(reports[t.task_id] for t in plan.tasks if t.task_id in reports)
+        cancelled, cancel_reason = self.store.cancel_requested(grant.mission_id)
         state = "complete" if len(ordered) == len(plan.tasks) and not failures else "partial"
         try:
-            if ordered:
+            if cancelled:
+                report = InvestigationReport(mission_id=grant.mission_id, grant_id=grant.grant_id,
+                    objective=objective, status="cancelled", conclusion=cancel_reason or "Investigation cancelled.",
+                    worker_reports=ordered, evidence_count=len({item for worker in ordered for item in worker.evidence_ids}),
+                    receipt_count=len({item for worker in ordered for item in worker.receipt_ids}), confidence=0.0,
+                    limitations=("Completed worker evidence was retained. Final consolidation was cancelled.",))
+            elif ordered:
                 report = self.supervisor.consolidate(grant, objective, ordered, status=state)
             else:
                 report = InvestigationReport(
@@ -721,10 +734,10 @@ class MissionOrchestrator:
                     worker_reports=(), evidence_count=0, receipt_count=0, confidence=0.0,
                     limitations=("No worker completed; the report contains no evidence-backed findings.",),
                     missing_information=("All assigned investigation evidence.",))
-            self.store.finish(report.model_copy(update={"status": "partial"}) if defer_completion else report,
+            self.store.finish(report.model_copy(update={"status": "partial"}) if defer_completion and not cancelled else report,
                               self.clock())
             self._checkpoint(grant)
-            if state != "complete" and self.recovery_callback is not None:
+            if not cancelled and state != "complete" and self.recovery_callback is not None:
                 self.recovery_callback("PARTIAL_COMPLETION", grant, state=state,
                                        reason="One or more assigned tasks did not complete.")
             return report

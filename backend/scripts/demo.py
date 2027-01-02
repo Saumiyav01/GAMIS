@@ -453,7 +453,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--export-json", nargs="?", const=str(DEFAULT_EXPORT), default=None, metavar="DIR",
                         help=f"write JSON traces (default when the flag is given: {DEFAULT_EXPORT})")
+    scenario_ids = ("01_normal", "02_budget", "03_injection", "04_unauthorized", "05_timeout", "06_conflict")
+    parser.add_argument("--scenario", choices=scenario_ids, help="Execute one controlled scenario and emit its JSON trace")
     args = parser.parse_args(argv)
+    if args.scenario:
+        if args.export_json:
+            parser.error("--scenario writes JSON to stdout and cannot be combined with --export-json")
+        result = SCENARIOS[scenario_ids.index(args.scenario)]()
+        print(json.dumps(result, default=str))
+        return 0 if result["passed"] else 1
     export_dir = Path(args.export_json).resolve() if args.export_json else None
     outcome = run_all(export_dir)
     for r in outcome["scenarios"]:

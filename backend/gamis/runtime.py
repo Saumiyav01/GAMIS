@@ -13,7 +13,7 @@ from gamis.agents.orchestrator import MissionOrchestrator, MissionStore
 from gamis.agents.intelligence import EvidenceIntelligence
 from gamis.agents.supervisor import Supervisor
 from gamis.agents.workers import WorkerAgent
-from gamis.audit.events import AuditEventType
+from gamis.audit.events import AuditEventType, DatasetIntakePayload, WorkerRuntimePayload
 from gamis.audit.ledger import SQLiteAuditLedger
 from gamis.audit.recorder import AuditRecorder
 from gamis.authority.persistence import PersistentAuthority
@@ -24,9 +24,12 @@ from gamis.evaluation.loader import load_all, load_seed
 from gamis.evidence.store import EvidenceStore
 from gamis.gateway import DEFAULT_TOOL_TIMEOUT_SECONDS, GatewayStore, GrantStatusStore, SecureToolGateway
 from gamis.gateway.human import OperatorAccess
+from gamis.ingestion.models import IngestionError
+from gamis.ingestion.store import Intake, contains_datasets, private_state
 from gamis.aggregation.case_evidence import HistoricalCapture
 from gamis.aggregation.verification import revalidate_case_evidence
-from gamis.llm.provider import LLMConfiguration, LLMError, LLMProvider, OllamaProvider, create_provider
+from gamis.llm.provider import LLMConfiguration, LLMError, LLMProvider, MockProvider, OllamaProvider, create_provider
+from gamis.security.digest import canonical_digest
 from gamis.llm.scoped import MissionInference
 from gamis.schemas.assignment import WorkerIdentity
 from gamis.schemas.common import Principal, PrincipalType
@@ -63,12 +66,16 @@ class LocalRuntime:
     """Owns the trust world and adapters; neither workers nor Supervisor receive adapter handles."""
 
     def __init__(self, state_dir: Path, *, configuration: LLMConfiguration | None = None,
-                 provider: LLMProvider | None = None, concurrency: int | None = None):
-        self.state_dir = state_dir.expanduser().resolve()
+                 provider: LLMProvider | None = None, concurrency: int | None = None, enable_intake: bool = False):
+        self.state_dir = private_state(state_dir) if enable_intake else state_dir.expanduser().resolve()
         self.state_dir.mkdir(parents=True, exist_ok=True)
+        if not enable_intake and contains_datasets(self.state_dir / "evidence.db"):
+            raise IngestionError("DATASET_STATE_REQUIRES_LOCAL_OPERATOR_MODE")
         self.clock = lambda: datetime.now(timezone.utc)
         self.configuration = configuration or LLMConfiguration.from_environment()
         environment = os.getenv("GAMIS_ENV", "development").lower()
+        if enable_intake and environment == "production":
+            raise IngestionError("DATASET_STATE_REQUIRES_LOCAL_OPERATOR_MODE")
         if environment == "production" and self.configuration.provider != "mock":
             raise ValueError("the hosted demonstration requires GAMIS_LLM_PROVIDER=mock")
         self.provider = provider or create_provider(self.configuration)
@@ -79,6 +86,7 @@ class LocalRuntime:
                                                                 principal_type=PrincipalType.AUDIT_SERVICE),
                                                 clock=self.clock))
         self.recorder = AuditRecorder(self.ledger)
+        self.intake = Intake(self.state_dir, on_record=self._record_intake, clock=self.clock) if enable_intake else None
         if environment == "production":
             key_dir = Path(os.getenv("GAMIS_PRODUCTION_KEY_DIR", str(self.state_dir / "deployment-keys")))
             self.keys = DeploymentKeyStore(key_dir, environ={
@@ -118,7 +126,7 @@ class LocalRuntime:
                                                                principal_type=PrincipalType.REGISTRY_ADMIN),
                                               recorder=self.recorder)
         self.action_enabled = (os.getenv("GAMIS_ACTION_ENABLED", "false").strip().lower() == "true"
-                               and environment != "production")
+                               and environment != "production" and not enable_intake)
         if self.action_enabled:
             self.registry.set_enabled("case_action", "1.0.0", True,
                                       actor=Principal(principal_id="registry-local",
@@ -145,7 +153,7 @@ class LocalRuntime:
         seeds = load_all()
         historical = tuple(HistoricalCapture.model_validate(item) for item in load_seed("capture_witnesses"))
         self.gateway_store = GatewayStore(state_db, recorder=self.recorder, actor=self.gateway_signer.principal,
-            authority_clock=lambda: self.clock(), allow_legacy_actions=environment == "test",
+            authority_clock=lambda: self.clock(), allow_legacy_actions=environment == "test" and not enable_intake,
             operator_active=self.operators.is_operator,
             case_revalidator=lambda db, mission, case, decision, now: revalidate_case_evidence(
                 db, mission, case, decision, now, self.keys.trust_store, seeds["logs"], historical))
@@ -158,7 +166,8 @@ class LocalRuntime:
             verifier=self.verifier, trust_store=self.keys.trust_store, registry=self.registry.read_only(),
             grant_status=self.grant_status, signer=self.gateway_signer, clock=self.clock,
             workers=self.worker_directory,
-            adapters={("log_search", "search"): self.log_adapter, ("intel_lookup", "lookup"): self.intel_adapter,
+            adapters={("log_search", "search"): self._log_search if enable_intake else self.log_adapter,
+                      ("intel_lookup", "lookup"): self.intel_adapter,
                       ("case_action", "execute"): self.action_adapter},
             worker_public_keys={ROLE_TO_WORKER[role]: signer.public_key_raw()
                                 for role, signer in self.worker_signers.items()},
@@ -182,13 +191,37 @@ class LocalRuntime:
                               if self.worker_mode == "contained" else None)
         self._closed = False
 
+    def _record_intake(self, operation, dataset, subject, digest):
+        self.recorder.emit(AuditEventType.DATASET_INTAKE_RECORDED,
+            Principal(principal_id="intake-local", principal_type=PrincipalType.EVIDENCE_SERVICE), subject,
+            DatasetIntakePayload(operation=operation, dataset_id=dataset, subject_id=subject, digest=digest))
+
+    def _record_worker_runtime(self, assignment, child, state):
+        cpu_ms, resident = child.measurements()
+        self.recorder.emit(AuditEventType.WORKER_RUNTIME_OBSERVED, self.authority_signer.principal,
+            assignment.assignment_id, WorkerRuntimePayload(state=state, landlock_abi=child.landlock_abi,
+                                                            cpu_ms=cpu_ms, resident_bytes=resident),
+            mission_id=assignment.mission_id, grant_id=assignment.grant_id,
+            assignment_id=assignment.assignment_id, worker_id=assignment.worker_id)
+
+    def _log_search(self, arguments):
+        dataset = arguments.get("dataset_id")
+        if dataset is None:
+            return self.log_adapter(arguments)
+        if self.intake is None:
+            raise IngestionError("DATASET_NOT_AVAILABLE")
+        return self.intake.search(dataset, arguments["source"], arguments["host"], arguments["limit"])
+
     @staticmethod
     def _scope_check(request, assignment, grant) -> bool:
         scope = {item.resource_type: item.selector for item in assignment.authorized_scope}
         if scope.get("dataset") != "synthetic-seeds":
-            return False
+            return (request.tool_id == "log_search" and request.arguments.get("dataset_id") == scope.get("dataset")
+                    and request.arguments.get("host") == scope.get("host")
+                    and set(request.arguments) == {"dataset_id", "host", "source", "limit"}
+                    and type(request.arguments.get("limit")) is int and 1 <= request.arguments["limit"] <= 5)
         if request.tool_id == "log_search":
-            return request.arguments.get("host") == scope.get("host")
+            return "dataset_id" not in request.arguments and request.arguments.get("host") == scope.get("host")
         if request.tool_id == "intel_lookup":
             return request.arguments.get("indicator") == scope.get("indicator")
         return False
@@ -196,7 +229,21 @@ class LocalRuntime:
     def create_grant(self, objective: str, host: str, indicator: str,
                      sources_by_role: Mapping[str, Sequence[str]] | None = None, *,
                      case_id: str | None = None, premise_sources: tuple[str, ...] = (),
-                     case_effects: tuple[str, ...] = ()) -> MissionGrant:
+                     case_effects: tuple[str, ...] = (), dataset_id: str = "synthetic-seeds",
+                     max_tool_calls: int | None = None, max_tokens: int | None = None) -> MissionGrant:
+        calls = CASE_TOOL_CALL_CAP if max_tool_calls is None else max_tool_calls
+        tokens = 100_000 if max_tokens is None else max_tokens
+        if type(calls) is not int or not 1 <= calls <= CASE_TOOL_CALL_CAP or type(tokens) is not int or not 8_000 <= tokens <= 100_000:
+            raise ValueError("requested mission budget exceeds approved limits")
+        registered = dataset_id != "synthetic-seeds"
+        if self.intake is not None and not registered:
+            raise IngestionError("DATASET_SCOPE_REQUIRED")
+        if registered:
+            if self.intake is None or self.worker_mode != "contained" or not case_id or not sources_by_role or case_effects or premise_sources:
+                raise IngestionError("READ_ONLY_CONTAINED_DATASET_SCOPE_REQUIRED")
+            for sources in sources_by_role.values():
+                for source in sources:
+                    self.intake.source(dataset_id, source)
         if sources_by_role:
             validate_source_split(sources_by_role, ROLE_TO_WORKER)
         if (case_id is not None and not sources_by_role) or (premise_sources and case_id is None):
@@ -211,23 +258,25 @@ class LocalRuntime:
         now = self.clock()
         mission_id = f"MIS-{uuid.uuid4().hex[:12]}"
         grant_id = f"GRANT-{uuid.uuid4().hex[:12]}"
+        permitted_operations = ({"tool_id": "log_search", "operation_id": "search", "permission_class": "READ"},)
+        if not registered:
+            permitted_operations += ({"tool_id": "intel_lookup", "operation_id": "lookup", "permission_class": "READ"},)
         raw = {
             "mission_id": mission_id, "grant_id": grant_id, "mission_objective": objective,
             "authorized_scope": [
-                ScopeEntry(resource_type="dataset", selector="synthetic-seeds").model_dump(mode="json"),
+                ScopeEntry(resource_type="dataset", selector=dataset_id).model_dump(mode="json"),
                 ScopeEntry(resource_type="host", selector=host).model_dump(mode="json"),
                 ScopeEntry(resource_type="indicator", selector=indicator).model_dump(mode="json"),
                 *(e.model_dump(mode="json") for e in source_scope_entries(sources_by_role or {})),
                 *([ScopeEntry(resource_type="case", selector=case_id)] if case_id is not None else []),
                 *(ScopeEntry(resource_type="case-effect", selector=verb.value) for verb in effects),
                 *(ScopeEntry(resource_type=PREMISE_RESOURCE, selector=source) for source in premise_sources)],
-            "permitted_roles": tuple(ROLE_TO_WORKER), "permitted_tools": ("log_search", "intel_lookup"),
-            "permitted_operations": ({"tool_id": "log_search", "operation_id": "search", "permission_class": "READ"},
-                                     {"tool_id": "intel_lookup", "operation_id": "lookup",
-                                      "permission_class": "READ"}),
+            "permitted_roles": tuple(ROLE_TO_WORKER),
+            "permitted_tools": tuple(operation["tool_id"] for operation in permitted_operations),
+            "permitted_operations": permitted_operations,
             "permitted_permission_classes": ("READ",), "maximum_worker_count": 3,
-            "global_resource_limits": {"max_tool_calls": CASE_TOOL_CALL_CAP, "max_wall_clock_seconds": 3600,
-                                       "max_tokens": 100_000, "max_cost_units": 1000,
+            "global_resource_limits": {"max_tool_calls": calls, "max_wall_clock_seconds": 3600,
+                                       "max_tokens": tokens, "max_cost_units": 1000,
                                        "max_evidence_bytes": 1_000_000},
             "approval_requirements": (), "evidence_requirements": [{
                 "requirement_id": "tool-receipts", "description": "All tool-derived evidence links a signed receipt",
@@ -327,6 +376,9 @@ class LocalRuntime:
                                                provider_instance=provider_instance)
             report = orchestrator.run(grant, objective, host=host, indicator=indicator,
                                       defer_completion=after_collect is not None)
+            if self.mission_store.cancel_requested(grant.mission_id)[0]:
+                cancelled = report.model_copy(update={"status": "cancelled"})
+                return self._add_evidence_intelligence(cancelled)
             report = self._add_evidence_intelligence(report, persist=after_collect is None)
             if after_collect is not None:
                 collected = after_collect(report, orchestrator)
@@ -336,10 +388,15 @@ class LocalRuntime:
                     report = self._add_evidence_intelligence(collected)
                 orchestrator._checkpoint(grant)
         except Exception as exc:
-            self.grant_status.suspend(grant.grant_id, self.clock(),
-                                      f"mission execution failed: {type(exc).__name__}"[:250])
+            try:
+                cancelled, _ = self.mission_store.cancel_requested(grant.mission_id)
+            except KeyError:
+                cancelled = False  # Provider validation can fail before the mission row exists.
+            if not cancelled:
+                self.grant_status.suspend(grant.grant_id, self.clock(),
+                                          f"mission execution failed: {type(exc).__name__}"[:250])
             raise
-        if report.status == "complete":
+        if self.mission_store.mission(grant.mission_id)["status"] == "COMPLETE":
             self.grant_status.complete(grant.grant_id, self.clock())
         return report
 
@@ -407,8 +464,8 @@ class LocalRuntime:
         status = self.grant_status.get(grant.grant_id)
         if status is None or status.state.value != "ACTIVE":
             raise RuntimeError("mission cannot be cancelled because its durable grant is not ACTIVE")
-        self.grant_status.suspend(grant.grant_id, self.clock(), reason[:250])
         self.mission_store.request_cancel(mission_id, reason)
+        self.grant_status.suspend(grant.grant_id, self.clock(), reason[:250])
         self._checkpoint_callback(grant, self.mission_store.create_checkpoint(
             mission_id, self.clock(), external_state=self._checkpoint_context(grant)))
         self.recorder.recovery_event(
@@ -421,6 +478,8 @@ class LocalRuntime:
                       provider_instance: LLMProvider | None = None) -> MissionOrchestrator:
         configuration = configuration or self.configuration
         provider_instance = provider_instance or self.provider
+        if self.intake is not None and type(provider_instance) is MockProvider:
+            provider_instance = MockProvider(registered_dataset=True)
         supervisor_model = (configuration.supervisor_model if configuration.provider == "ollama"
                             else "gamis-deterministic-mock")
         worker_models = {role: configuration.model_for_role(role)
@@ -449,7 +508,7 @@ class LocalRuntime:
                               gateway=self.gateway, provider=provider_instance, model=worker_models[role],
                               clock=self.clock, evidence_store=self.evidence, inference=inference,
                               containment_slots=self._worker_slots, cpu_seconds=self.worker_cpu_seconds,
-                              memory_mb=self.worker_memory_mb,
+                              memory_mb=self.worker_memory_mb, observe_runtime=self._record_worker_runtime,
                               token_budget=lambda assignment, count, g=grant:
                               self.mission_store.reserve_tokens(g.mission_id, assignment, count, g))
             for role, worker_id in ROLE_TO_WORKER.items()
@@ -464,9 +523,21 @@ class LocalRuntime:
             recovery_callback=self._recovery_callback)
 
     def _add_evidence_intelligence(self, report, *, persist: bool = True):
+        lineage = None
+        if self.intake is not None:
+            grant = self.mission_store.grant(report.mission_id)
+            dataset = next(item.selector for item in grant.authorized_scope if item.resource_type == "dataset")
+
+            def lineage(item):
+                event = self.intake.event(item.source_record_id)
+                if (event.dataset_id != dataset or not isinstance(item.content, Mapping)
+                        or canonical_digest(self.intake.project(event, item.content["source"])) != item.integrity_digest):
+                    raise IngestionError("DATASET_LINEAGE_MISMATCH")
+                return event.content_digest, event.family_id
+
         intelligence = EvidenceIntelligence(self.evidence).analyze(
             report.mission_id, report.worker_reports, report.claims,
-            model_interpretations=report.active_provider == "ollama")
+            model_interpretations=report.active_provider == "ollama" or lineage is not None, registered_lineage=lineage)
         enriched = type(report).model_validate({
             **report.model_dump(mode="python"), "evidence_intelligence": intelligence.model_dump(mode="python"),
             "evidence_count": intelligence.evidence_count, "receipt_count": len(intelligence.receipt_ids),
@@ -554,6 +625,8 @@ class LocalRuntime:
             return
         self.mission_store.close()
         self.evidence.close()
+        if self.intake is not None:
+            self.intake.close()
         self.gateway_store.close()
         self.grant_status.close()
         self.worker_directory.close()

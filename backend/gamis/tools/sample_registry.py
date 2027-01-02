@@ -39,13 +39,14 @@ def _text(name: str, required: bool, description: str) -> ArgumentSpec:
 
 def sample_tool_definitions(policy_version: PolicyVersion) -> tuple[ToolDefinition, ...]:
     log_search = ToolDefinition(
-        tool_id=MockLogSearch.name, name="Log search (synthetic)", version="1.0.0",
-        description="Exact-match search over the synthetic P0 log events.",
+        tool_id=MockLogSearch.name, name="Log search", version="1.0.0",
+        description="Exact-match search over scoped local log events.",
         permission_class=PermissionClass(MockLogSearch.kind),
         supported_operations=(ToolOperation(operation_id="search", description="Search events",
                                             permission_class=PermissionClass.READ),),
         argument_schemas=(OperationArgumentSchema(operation_id="search", arguments=(
             *(_text(f, False, f"Exact match on {f}") for f in MockLogSearch._EXACT),
+            _text("dataset_id", False, "Registered dataset scoped by the signed grant"),
             _text("contains", False, "Case-insensitive substring of the message"),
             ArgumentSpec(name="limit", type=ArgumentType.INTEGER, required=False, description="Maximum results",
                          minimum=1, maximum=1000))),),

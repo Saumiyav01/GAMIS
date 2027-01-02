@@ -96,6 +96,18 @@ class WorkerProcess:
         if self.receive() != {"kind": "finished"}:
             raise WorkerContainmentError("worker failed to acknowledge completion")
 
+    def measurements(self) -> tuple[int | None, int | None]:
+        """Sample the owned Linux process. An unavailable sample stays unknown."""
+        if self.process.poll() is not None:
+            return None, None
+        try:
+            fields = Path(f"/proc/{self.process.pid}/stat").read_text().rpartition(")")[2].split()
+            cpu_ms = 1000 * (int(fields[11]) + int(fields[12])) // os.sysconf("SC_CLK_TCK")
+            resident = int(fields[21]) * os.sysconf("SC_PAGE_SIZE")
+            return cpu_ms, resident if resident >= 0 else None
+        except (OSError, ValueError, IndexError):
+            return None, None
+
 
 @contextmanager
 def contained_worker(deadline: float, cancellation=None, *, cpu_seconds: int = 2, memory_mb: int = 192):

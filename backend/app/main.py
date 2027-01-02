@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncGenerator
@@ -13,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from gamis.runtime import LocalRuntime, default_state_dir
 
 from .api import APIContext, router
+from .dashboard import router as dashboard_router
 from .schemas import APIModel
 from .security import Authenticator, RequestSecurityMiddleware, SESSION_COOKIE, SESSION_SECONDS, cors_origins
 
@@ -26,21 +28,39 @@ class LoginRequest(APIModel):
     password: str
 
 
-def create_app(*, runtime: LocalRuntime | None = None, state_dir: Path | None = None) -> FastAPI:
+def create_app(*, runtime: LocalRuntime | None = None, state_dir: Path | None = None,
+               dataset_state_dir: Path | None = None) -> FastAPI:
     supplied_runtime = runtime
     authenticator = Authenticator.from_environment()
     origins = cors_origins()
+    production = os.getenv("GAMIS_ENV", "development").lower() == "production"
+    dataset_setting = os.getenv("GAMIS_DATASET_WORKSPACE_DIR")
+    dataset_dir = dataset_state_dir or (Path(dataset_setting) if dataset_setting else None)
+    if dataset_dir is not None and (production or not authenticator.enabled):
+        raise RuntimeError("the private dataset workspace needs local authenticated development mode")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         active_runtime = supplied_runtime
         if active_runtime is None:
             active_runtime = LocalRuntime(state_dir or default_state_dir())
+        if active_runtime.intake is not None:
+            raise RuntimeError("registered dataset state is restricted to the local operator CLI")
         ctx = APIContext(active_runtime)
         app.state.gamis = ctx
+        app.state.dataset_workspace = None
         try:
+            if dataset_dir is not None:
+                normal_dir = active_runtime.state_dir.resolve()
+                private_dir = dataset_dir.resolve()
+                if normal_dir == private_dir or normal_dir in private_dir.parents or private_dir in normal_dir.parents:
+                    raise RuntimeError("dataset and synthetic workspaces need separate state directories")
+                private = LocalRuntime(dataset_dir, enable_intake=True)
+                app.state.dataset_workspace = APIContext(private)
             yield
         finally:
+            if app.state.dataset_workspace is not None:
+                app.state.dataset_workspace.close()
             ctx.close()
 
     app = FastAPI(
@@ -56,6 +76,8 @@ def create_app(*, runtime: LocalRuntime | None = None, state_dir: Path | None = 
         allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["Content-Type", "X-CSRF-Token", "Authorization"],
     )
     app.include_router(router)
+    app.include_router(dashboard_router)
+    app.state.controlled_demos = authenticator.enabled and not production
 
     @app.exception_handler(HTTPException)
     async def http_error_handler(_request: Request, exc: HTTPException) -> JSONResponse:

@@ -65,8 +65,15 @@ export default function App() {
   const effectiveMode: Mode = apiUp === false ? "replay" : mode;
 
   return (
-    <Shell theme={theme} onTheme={cycleTheme} index={data?.index}
-      modeToggle={<ModeToggle mode={effectiveMode} apiUp={apiUp} onChange={chooseMode} />}>
+    <Shell theme={theme} onTheme={cycleTheme} index={effectiveMode === "replay" ? data?.index : undefined}
+      modeToggle={<div className="flex flex-wrap items-center gap-2">
+        <ModeToggle mode={effectiveMode} apiUp={apiUp} onChange={chooseMode} />
+        {apiUp === false && <button className="secondary-button" onClick={() => {
+          setApiUp(null);
+          void probeApi().then((up) => { setApiUp(up); if (up) chooseMode("live"); });
+        }}>Retry backend connection</button>}
+      </div>}>
+      {apiUp === false && <p className="status-info" role="status">Backend unavailable. Saved synthetic trace playback is available.</p>}
       {effectiveMode === "live" ? <LiveRun baselines={data?.baselines ?? null} /> : (
         <Replay data={data} error={dataError} selected={selected} onSelect={select} />
       )}
@@ -112,6 +119,7 @@ function Replay({ data, error, selected, onSelect }: {
   const trace = traces[currentId];
   return (
     <>
+      <p className="text-sm text-muted">Saved synthetic trace playback</p>
       <section className="space-y-3">
         <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted">
           <span className="tabular inline-flex h-5 w-5 items-center justify-center rounded-full bg-sunken text-xs">1</span>

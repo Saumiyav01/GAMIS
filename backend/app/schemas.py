@@ -22,6 +22,8 @@ class MissionSubmission(APIModel):
     # read_only: never act. auto_restrict: if the evidence gate clears, the supervisor applies review + a
     # 15-minute restrict through the gateway; isolate is requested but held for human approval.
     action_policy: Literal["read_only", "auto_restrict"] = "read_only"
+    max_tool_calls: Annotated[int, Field(strict=True, ge=1, le=8)] | None = None
+    max_tokens: Annotated[int, Field(strict=True, ge=8_000, le=100_000)] | None = None
 
 
 class MissionAccepted(APIModel):

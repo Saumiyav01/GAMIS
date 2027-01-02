@@ -14,7 +14,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any, Mapping, Protocol, Self
+from typing import Annotated, Any, Literal, Mapping, Protocol, Self
 
 from pydantic import AfterValidator, BaseModel, Field, model_validator
 
@@ -65,6 +65,7 @@ class AuditEventType(StrEnum):
     PARTIAL_COMPLETION = "PARTIAL_COMPLETION"
     WORKER_FAILED = "WORKER_FAILED"
     WORKER_RETRIED = "WORKER_RETRIED"
+    WORKER_RUNTIME_OBSERVED = "WORKER_RUNTIME_OBSERVED"
     ACTION_RECONCILIATION_REQUIRED = "ACTION_RECONCILIATION_REQUIRED"
     ACTION_RECONCILED = "ACTION_RECONCILED"
     CASE_EVIDENCE_EVALUATED = "CASE_EVIDENCE_EVALUATED"
@@ -92,6 +93,7 @@ class AuditEventType(StrEnum):
     EVIDENCE_PERSISTENCE_FAILED = "EVIDENCE_PERSISTENCE_FAILED"
     EVIDENCE_VALIDATED = "EVIDENCE_VALIDATED"
     EVIDENCE_VALIDATION_FAILED = "EVIDENCE_VALIDATION_FAILED"
+    DATASET_INTAKE_RECORDED = "DATASET_INTAKE_RECORDED"
     EVIDENCE_RETRIEVED = "EVIDENCE_RETRIEVED"
 
 
@@ -197,6 +199,13 @@ class WorkerPayload(StrictModel):
     enabled: bool
 
 
+class WorkerRuntimePayload(StrictModel):
+    state: Literal["CONTAINED", "EXITING"]
+    landlock_abi: Annotated[int, Field(strict=True, ge=3)]
+    cpu_ms: Count | None = None
+    resident_bytes: Annotated[int, Field(strict=True, ge=0, le=8 * 1024**3)] | None = None
+
+
 class RegistryPayload(StrictModel):
     registry_id: Identifier
     registry_version: Annotated[int, Field(strict=True, ge=0)] | None = None
@@ -296,6 +305,13 @@ class ApprovalStatePayload(StrictModel):
     changed_at: UtcDatetime
 
 
+class DatasetIntakePayload(StrictModel):
+    operation: Identifier
+    dataset_id: Identifier
+    subject_id: Identifier
+    digest: Sha256Hex
+
+
 class EvidenceRetrievedPayload(StrictModel):
     subject_id: Identifier
     subject_kind: Identifier
@@ -322,6 +338,7 @@ EVENT_SPECS: dict[AuditEventType, tuple[type[StrictModel], tuple[str, ...], froz
     AuditEventType.MISSION_CANCELLED: (RecoveryPayload, (_M, _G), None),
     AuditEventType.PARTIAL_COMPLETION: (RecoveryPayload, (_M, _G), None),
     AuditEventType.WORKER_FAILED: (RecoveryPayload, (_M, _G), None),
+    AuditEventType.WORKER_RUNTIME_OBSERVED: (WorkerRuntimePayload, (_M, _G, _A, _W), frozenset({_T.AUTHORITY_SERVICE})),
     AuditEventType.WORKER_RETRIED: (RecoveryPayload, (_M, _G, _A, _W), None),
     AuditEventType.ACTION_RECONCILIATION_REQUIRED: (RecoveryPayload, (_M, _G, _A, _W), None),
     AuditEventType.ACTION_RECONCILED: (RecoveryPayload, (_M, _G), None),
@@ -350,6 +367,7 @@ EVENT_SPECS: dict[AuditEventType, tuple[type[StrictModel], tuple[str, ...], froz
     AuditEventType.EVIDENCE_PERSISTENCE_FAILED: (EvidenceFailurePayload, (), None),
     AuditEventType.EVIDENCE_VALIDATED: (EvidenceValidationPayload, (), None),
     AuditEventType.EVIDENCE_VALIDATION_FAILED: (EvidenceValidationPayload, (), None),
+    AuditEventType.DATASET_INTAKE_RECORDED: (DatasetIntakePayload, (), frozenset({_T.EVIDENCE_SERVICE})),
     AuditEventType.EVIDENCE_RETRIEVED: (EvidenceRetrievedPayload, (), None),
 }
 EVENT_VERSIONS = {t: 1 for t in AuditEventType}
@@ -362,7 +380,7 @@ _CATEGORY_PREFIXES = (("AUTHORITY_", AuditCategory.ASSIGNMENT), ("APPROVAL_", Au
                       ("REGISTRY", AuditCategory.REGISTRY), ("TOOL_REGISTERED", AuditCategory.REGISTRY),
                       ("TOOL_STATUS", AuditCategory.REGISTRY), ("TOOL", AuditCategory.TOOL),
                       ("AUTHORIZATION", AuditCategory.TOOL), ("CASE_EVIDENCE", AuditCategory.EVIDENCE),
-                      ("EVIDENCE", AuditCategory.EVIDENCE))
+                      ("EVIDENCE", AuditCategory.EVIDENCE), ("DATASET_", AuditCategory.EVIDENCE))
 assert set(EVENT_SPECS) == set(AuditEventType)
 
 

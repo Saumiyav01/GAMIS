@@ -125,6 +125,8 @@ class Supervisor:
         # one read per assigned source, else search + intel (follow-up re-check: search only). Never above 3.
         calls = (1 if premise_source is not None or task.task_id == "followup-verification-gap"
                  else min(WORKER_TOOL_CALL_CAP, len(sources) if sources else 2))
+        # Leave one bounded allocation for a supported follow-up assignment.
+        tokens = min(8_000, grant.global_resource_limits.max_tokens // (grant.maximum_worker_count + 1))
         assignment_id = f"ASG-{grant.mission_id}-{task.task_id}"
         proposal = AgentAssignment.model_validate({
             "assignment_id": assignment_id, "mission_id": grant.mission_id, "grant_id": grant.grant_id,
@@ -136,7 +138,7 @@ class Supervisor:
             "permitted_operations": operations, "forbidden_actions": ("case_action", "all ACTION operations"),
             "permission_class": PermissionClass.READ,
             "resource_limits": ResourceLimits(max_tool_calls=calls, max_wall_clock_seconds=600,
-                                              max_tokens=8_000, max_cost_units=20,
+                                              max_tokens=tokens, max_cost_units=20,
                                               max_evidence_bytes=100_000),
             "tool_call_limits": tuple(ToolCallLimit(tool_id=tool, max_calls=calls) for tool in tools),
             "required_evidence": grant.evidence_requirements,
@@ -199,9 +201,12 @@ class Supervisor:
                 confidence=live.confidence)
         else:
             assessment = validate(self._provider.generate_json(prompt, LLMFinalAssessment, model=self._model))
+        registered = any(item.resource_type == "dataset" and item.selector != "synthetic-seeds"
+                         for item in grant.authorized_scope)
+        scope_note = ("The investigation covers only the registered records read through the gateway."
+                      if registered else "All inputs are synthetic; no production systems or external sources were accessed.")
         limitations = tuple(dict.fromkeys(
-            (*assessment.limitations, *(item for report in reports for item in report.limitations),
-             "All inputs are synthetic; no production systems or external sources were accessed.")))
+            (*assessment.limitations, *(item for report in reports for item in report.limitations), scope_note)))
         missing = tuple(dict.fromkeys(
             (*assessment.missing_information, *(item for report in reports for item in report.missing_information))))
         if self._inference is not None:

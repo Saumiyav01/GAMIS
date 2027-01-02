@@ -20,7 +20,7 @@ class EvidenceIntelligence:
 
     def analyze(self, mission_id: str, reports: tuple[WorkerReport, ...],
                 final_claims: tuple[LLMClaim, ...] = (), *,
-                model_interpretations: bool = False) -> EvidenceIntelligenceReport:
+                model_interpretations: bool = False, registered_lineage=None) -> EvidenceIntelligenceReport:
         items: dict[str, EvidenceItem] = {}
         bundles = []
         receipt_ids: set[str] = set()
@@ -65,7 +65,8 @@ class EvidenceIntelligence:
             receipt_ids.add(receipt_id)
             gaps.append(f"Receipt {receipt_id} is persisted but is not referenced by a completed worker bundle.")
 
-        correlations = self._correlate(items.values())
+        lineage = {key: registered_lineage(item) for key, item in items.items()} if registered_lineage else {}
+        correlations = self._correlate(items.values(), lineage)
         claim_assessments: list[VerifiedClaim] = []
         contradictions: list[EvidenceContradiction] = []
         supporting: set[str] = set()
@@ -85,7 +86,7 @@ class EvidenceIntelligence:
                 assessed, confidence = self._assess_claim(
                     claim_id, claim.statement, claim.confidence, claim.supporting_evidence_ids,
                     claim.contradicting_evidence_ids, items, (report.worker_id,), claim.rationale,
-                    bool(report.missing_information))
+                    bool(report.missing_information), lineage=lineage)
                 claim_assessments.append(assessed)
                 if claim.disputed or (claim.supporting_evidence_ids and claim.contradicting_evidence_ids):
                     contradictions.append(EvidenceContradiction(
@@ -111,7 +112,7 @@ class EvidenceIntelligence:
             assessed, _ = self._assess_claim(
                 claim_id, claim.statement, claim.confidence, claim.supporting_evidence_ids,
                 claim.contradicting_evidence_ids, items, ("supervisor-local",), claim.rationale,
-                False)
+                False, lineage=lineage)
             claim_assessments.append(assessed)
             if claim.supporting_evidence_ids and claim.contradicting_evidence_ids:
                 contradictions.append(EvidenceContradiction(
@@ -122,7 +123,7 @@ class EvidenceIntelligence:
                                                       *claim.contradicting_evidence_ids))),
                     claim_ids=(claim_id,)))
 
-        contradictions.extend(self._source_contradictions(items.values()))
+        contradictions.extend(self._source_contradictions(items.values(), lineage))
         alignments = list(islice(align_workers(claim_assessments, items), 1025))
         if len(alignments) > 1024:
             gaps.append("Claim alignment reached its 1,024-pair limit. Remaining pairs were not classified.")
@@ -152,7 +153,7 @@ class EvidenceIntelligence:
         if model_interpretations:
             claim_assessments = [claim.model_copy(update={"verification_status": VerificationStatus.UNVERIFIED})
                                  for claim in claim_assessments]
-            limitations += ("Live claims are model interpretations. Receipt and citation checks do not establish entailment.",)
+            limitations += ("Draft interpretations require entailment review even when receipts and citations verify.",)
         return EvidenceIntelligenceReport(
             evidence_count=len(all_evidence_ids), receipt_ids=all_receipt_ids,
             evidence_correlations=tuple(correlations), contradictions=tuple(contradictions),
@@ -163,12 +164,17 @@ class EvidenceIntelligence:
             limitations=limitations,
         )
 
-    def _correlate(self, items) -> list[EvidenceCorrelation]:
-        groups: dict[str, list[EvidenceItem]] = defaultdict(list)
+    def _correlate(self, items, lineage) -> list[EvidenceCorrelation]:
+        groups: dict[tuple[str, str], list[EvidenceItem]] = defaultdict(list)
         for item in items:
-            groups[item.integrity_digest].append(item)
+            if item.evidence_id in lineage:
+                record = item.source_record_id or ""
+                digest, _ = lineage[item.evidence_id]
+            else:
+                record, digest = "", item.integrity_digest
+            groups[(record, digest)].append(item)
         correlations = []
-        for digest, group in sorted(groups.items()):
+        for (record, digest), group in sorted(groups.items()):
             if len(group) < 2:
                 continue
             workers = set()
@@ -180,18 +186,20 @@ class EvidenceIntelligence:
                     workers.add(item.provenance.collected_by)
             evidence_ids = tuple(sorted(item.evidence_id for item in group))
             correlations.append(EvidenceCorrelation(
-                correlation_id="COR-" + digest[:24], content_digest=digest, evidence_ids=evidence_ids,
+                correlation_id="COR-" + (canonical_digest([record, digest]) if record else digest)[:24],
+                content_digest=digest, evidence_ids=evidence_ids,
                 source_record_ids=tuple(sorted({item.source_record_id for item in group if item.source_record_id})),
                 worker_ids=tuple(sorted(workers)),
                 receipt_ids=tuple(sorted({item.receipt_id for item in group if item.receipt_id})),
                 timestamps=tuple(sorted({item.timestamp.isoformat() for item in group})),
-                explanation="Identical content digests occur in multiple evidence records; originals are retained.",
+                explanation=("The same registered event was read through multiple scoped views."
+                             if record else "Identical content digests occur in multiple evidence records; originals are retained."),
             ))
         return correlations
 
     @staticmethod
     def _assess_claim(claim_id, statement, model_confidence, supporting_ids, contradicting_ids, items,
-                      worker_ids, rationale, has_missing_information):
+                      worker_ids, rationale, has_missing_information, *, lineage):
         supporting = [items[eid] for eid in supporting_ids]
         contradicting = [items[eid] for eid in contradicting_ids]
         cited = supporting + contradicting
@@ -208,9 +216,8 @@ class EvidenceIntelligence:
         relevance = len(supporting) / len(cited) if cited else 0.0
         reliability = (sum(item.source_type.value == "TOOL_RESULT" and item.receipt_id is not None
                            for item in supporting) / len(supporting) if supporting else 0.0)
-        independent_sources = {
-            items[evidence_id].source for evidence_id in supporting_ids
-        }
+        independent_sources = {lineage[evidence_id][1] if evidence_id in lineage else items[evidence_id].source
+                               for evidence_id in supporting_ids} - {None}
         independent = min(1.0, len(independent_sources) / 2.0) if supporting else 0.0
         contradiction_factor = len(contradicting) / len(cited) if cited else 1.0
         completeness = 0.5 if has_missing_information else 1.0
@@ -237,14 +244,15 @@ class EvidenceIntelligence:
         return claim, confidence
 
     @staticmethod
-    def _source_contradictions(items) -> list[EvidenceContradiction]:
+    def _source_contradictions(items, lineage=None) -> list[EvidenceContradiction]:
+        lineage = lineage or {}
         by_record: dict[str, list[EvidenceItem]] = defaultdict(list)
         for item in items:
             if item.source_record_id:
                 by_record[item.source_record_id].append(item)
         found = []
         for record_id, group in by_record.items():
-            digests = {item.integrity_digest for item in group}
+            digests = {lineage[item.evidence_id][0] if item.evidence_id in lineage else item.integrity_digest for item in group}
             timestamps = {item.timestamp for item in group}
             kind = None
             if len(timestamps) > 1:

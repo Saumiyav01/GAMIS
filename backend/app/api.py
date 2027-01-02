@@ -56,7 +56,8 @@ class APIContext:
         self._closed = False
 
     def submit(self, grant: Any, objective: str, host: str, indicator: str,
-               configuration: LLMConfiguration, provider: Any, case: CasePlan | None = None) -> MissionJob:
+               configuration: LLMConfiguration, provider: Any, case: CasePlan | None = None,
+               dataset_finish=None) -> MissionJob:
         if not self._job_slots.acquire(blocking=False):
             raise RuntimeError("mission submission queue is full; retry after active work finishes")
         job = MissionJob(grant.mission_id, configuration.provider, "QUEUED", case=case)
@@ -66,6 +67,8 @@ class APIContext:
                 with self.lock:
                     job.status = "RUNNING"
                 def finish_case(report, orchestrator):
+                    if dataset_finish is not None:
+                        return dataset_finish(report, orchestrator)
                     if case is None:
                         return report
                     try:
@@ -81,11 +84,15 @@ class APIContext:
                     grant, objective, host=host, indicator=indicator,
                     configuration=configuration, provider_instance=provider, after_collect=finish_case)
                 with self.lock:
-                    job.status = report.status.upper()
+                    job.status = self.runtime.mission_store.mission(grant.mission_id)["status"]
                 return report
             except Exception as exc:
+                cancelled, reason = self.runtime.mission_store.cancel_requested(grant.mission_id)
+                if dataset_finish is not None or cancelled:
+                    self.runtime.mission_store.fail(grant.mission_id, self.runtime.clock(), type(exc).__name__)
                 with self.lock:
-                    job.status, job.error = "FAILED", f"{type(exc).__name__}: {exc}"[:1000]
+                    job.status = "CANCELLED" if cancelled else "FAILED"
+                    job.error = reason if cancelled else f"{type(exc).__name__}: {exc}"[:1000]
                 raise
             finally:
                 self._job_slots.release()
@@ -152,6 +159,11 @@ router = APIRouter()
 
 
 def context(request: Request) -> APIContext:
+    if request.url.path.startswith("/api/datasets/"):
+        ctx = getattr(request.app.state, "dataset_workspace", None)
+        if ctx is None:
+            raise HTTPException(404, "Local dataset workspace is unavailable.")
+        return ctx
     return request.app.state.gamis
 
 
@@ -335,6 +347,8 @@ def health(request: Request) -> dict[str, Any]:
                               if ctx.runtime.configuration.provider == "ollama" else None),
         "mock_mode": ctx.runtime.configuration.provider == "mock",
         "action_enabled": bool(getattr(ctx.runtime, "action_enabled", False)),
+        "dataset_workspace": getattr(request.app.state, "dataset_workspace", None) is not None,
+        "controlled_demos": request.app.state.controlled_demos,
         "ledger_id": head.ledger_id, "ledger_sequence": head.sequence_number,
         "timestamp": ctx.runtime.clock().isoformat(),
     }
@@ -390,7 +404,8 @@ def create_mission(payload: MissionSubmission, request: Request):
         grant = ctx.runtime.create_grant(payload.objective, host, indicator, case.sources_by_role,
                                          case_id=case.spec.case_id if case.spec.planned else None,
                                          premise_sources=case.spec.premise_sources,
-                                         case_effects=case.authorized_effects(ctx.runtime.action_enabled))
+                                         case_effects=case.authorized_effects(ctx.runtime.action_enabled),
+                                         max_tool_calls=payload.max_tool_calls, max_tokens=payload.max_tokens)
         ctx.runtime.mission_store.create(grant, payload.objective, ctx.runtime.clock())
         ctx.runtime.mission_store.save_execution_config(grant.mission_id, asdict(configuration))
         job = ctx.submit(grant, payload.objective, host, indicator, configuration, provider, case)
@@ -425,6 +440,7 @@ STREAM_HEARTBEAT_SECONDS = 15.0
 
 
 @router.get("/api/missions/{mission_id}/stream")
+@router.get("/api/datasets/missions/{mission_id}/stream")
 async def stream_mission(mission_id: str, request: Request,
                          poll: float = Query(default=0.25, ge=0.05, le=5.0)):
     """Server-Sent Events: grant_issued, step, tool_call, fault, action, then complete. Replays finished missions."""
@@ -460,6 +476,7 @@ async def stream_mission(mission_id: str, request: Request,
 
 
 @router.get("/api/missions/{mission_id}", response_model=MissionDetail)
+@router.get("/api/datasets/missions/{mission_id}", response_model=MissionDetail)
 def get_mission(mission_id: str, request: Request):
     ctx = context(request)
     mission = _mission(ctx, mission_id)
@@ -566,6 +583,7 @@ def resume_mission(mission_id: str, request: Request):
 
 
 @router.post("/api/missions/{mission_id}/cancel", response_model=OperationResponse)
+@router.post("/api/datasets/missions/{mission_id}/cancel", response_model=OperationResponse)
 def cancel_mission(mission_id: str, request: Request):
     ctx = context(request)
     _mission(ctx, mission_id)

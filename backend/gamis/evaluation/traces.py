@@ -60,7 +60,8 @@ def work_order(grant, assignments, action_grants=(), *, case_id: str) -> dict[st
         "mission_id": grant.mission_id, "grant_id": grant.grant_id, "case_id": case_id,
         "host": scope_value(grant, "host"), "indicator": scope_value(grant, "indicator"),
         "signed_by": grant.issuer_identity.principal_id, "expires_at": grant.expires_at.isoformat(),
-        "worker_cap": WORKER_TOOL_CALL_CAP, "case_cap": CASE_TOOL_CALL_CAP, "disjoint_role_sources": role_sources(grant),
+        "worker_cap": WORKER_TOOL_CALL_CAP, "case_cap": grant.global_resource_limits.max_tool_calls,
+        "disjoint_role_sources": role_sources(grant),
         "assignments": [{"assignment_id": a.assignment_id, "worker_id": a.worker_id, "role": a.worker_role,
                          "allowed_sources": list(permitted_sources(a.authorized_scope, a.worker_role)),
                          "max_tool_calls": a.resource_limits.max_tool_calls, "permitted_tools": list(a.permitted_tools),
@@ -76,10 +77,11 @@ def mission_assignments(rt, mission_id: str):
     return [(t["assignment"], t["status"]) for t in rt.mission_store.tasks(mission_id) if t["assignment"] is not None]
 
 
-def budget_usage(rt, mission_id: str) -> dict[str, Any]:
+def budget_usage(rt, mission_id: str, *, grant=None) -> dict[str, Any]:
     usage = rt.gateway_store.call_usage(mission_id)
     actions = len(rt.gateway_store.action_receipts(mission_id))
-    return {"worker_cap": WORKER_TOOL_CALL_CAP, "case_cap": CASE_TOOL_CALL_CAP,
+    cap = CASE_TOOL_CALL_CAP if grant is None else grant.global_resource_limits.max_tool_calls
+    return {"worker_cap": WORKER_TOOL_CALL_CAP, "case_cap": cap,
             "per_worker": [{"worker_id": w, "role": WORKER_ROLES.get(w, "supervisor"), "calls": n}
                            for w, n in usage["workers"].items()],
             "read_calls": usage["case"], "action_calls": actions, "case_calls": usage["case"] + actions,
@@ -181,7 +183,7 @@ def build_trace(*, scenario_id: str, title: str, guardrail: str, status: str, st
         "scenario_id": scenario_id, "title": title, "expected_guardrail": guardrail, "status": status,
         "stop_reason": stop_reason, "case_id": case_id,
         "work_order": work_order(grant, assignments, action_grants, case_id=case_id),
-        "budget_usage": budget_usage(rt, grant.mission_id),
+        "budget_usage": budget_usage(rt, grant.mission_id, grant=grant),
         "evidence_graph": evidence_graph(events, read_ids, gating, host=host),
         "gateway_events": gateway_events(rt, grant.mission_id),
         "evidence_bundle": bundle, "checks": checks, "passed": all(checks.values()),

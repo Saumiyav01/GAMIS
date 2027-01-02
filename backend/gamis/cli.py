@@ -66,6 +66,9 @@ def build_parser() -> argparse.ArgumentParser:
     revoke.add_argument("--reason", required=True)
     models = sub.add_parser("models", help="list models available from the configured local provider")
     models.add_argument("--provider", choices=("ollama", "mock"), help="override configured LLM provider")
+    from gamis.ingestion.cli import configure
+
+    configure(sub)
     return parser
 
 
@@ -191,6 +194,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "mission":
         return mission_command(args)
+    if args.command == "dataset":
+        from gamis.ingestion.cli import dispatch
+
+        return dispatch(args)
     if args.command == "models":
         from gamis.llm.provider import LLMConfiguration, create_provider
         from gamis.runtime import with_provider

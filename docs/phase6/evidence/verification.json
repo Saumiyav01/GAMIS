@@ -1,0 +1,631 @@
+{
+  "phase": 6,
+  "verified_date": "2027-01-02",
+  "base_commit": "5823a4f31371108ab54d995ab596fb4ec9aaf1cd",
+  "tested_worktree_sha256": "2f94a1d5012afb79577f1c01db31d88f7e032d7406db2ebdf357540443e45546",
+  "source_sha256": {
+    "backend/app/api.py": "3e55d8278fb40b072964b097c5761d206fdd57fbf97c8330d85aa5622cc0d769",
+    "backend/app/dashboard.py": "b112d6a6c8a35e91ddca55e90e08f89b5e422b46d0a2747876b280be548edb3e",
+    "backend/app/main.py": "61cfb9fbc034afcabb37fece1383ec6dcfdd53ed191d54b458b6a5450007bd8e",
+    "backend/app/schemas.py": "e51c02be04a72803a70dda73d443e2d44b51715a5c4098644ab9c69f1c719236",
+    "backend/app/security.py": "12f4390165d58b83368dbf959b7cbf379d91e6ce8dfcdc11484a7b3d38790004",
+    "backend/app/streaming.py": "26151c512b1b1ca34c3c1f3ad28b25573fde891c49f619ae7f41841980acd67e",
+    "backend/gamis/agents/intelligence.py": "cb21288051953b029ab8118efa9c1a5c5e284a8e59c4cd09ad7adc969ce8f814",
+    "backend/gamis/agents/orchestrator.py": "23acf666b83b5de01f3c7148dc61e32ce8118a515f7e395f512784446eb80f7e",
+    "backend/gamis/agents/supervisor.py": "3858e15aeb26df39db1a8ece676c4fee2287b41ab20109480e296b2f68cb758a",
+    "backend/gamis/agents/workers.py": "a198f1d86d6bbe5e86b86ddfb3cf98caf3f0fe2616a96dced55128a5fc55e9d8",
+    "backend/gamis/audit/events.py": "e2db086eab3f9aae6f3a379ab3ed42f79bd3c1dabcfaa621d18349fb0b2785bf",
+    "backend/gamis/cli.py": "243ba9222f62d46285e87029bd4a89a7340d8221c65ed6ea277b7c923ada672f",
+    "backend/gamis/evaluation/traces.py": "9b270d6938d942c7ff450401f384022e9ca181b8c4825a3eecf2aa41ef99a2c0",
+    "backend/gamis/gateway/__init__.py": "4fe4699e55b584f0c8b64be3bd0ab8ffc70ce04b672a5f9ffdb2ede235b1e8d7",
+    "backend/gamis/ingestion/__init__.py": "d64a5bf5ebf17f5007c4353349a00f5e9a5ce6be619080bbcfec19fb8aa05639",
+    "backend/gamis/ingestion/cli.py": "24b28a5d6b146e8851a3891ce647f1d9c7a2ddfa90839fbdd87c9118a44420c5",
+    "backend/gamis/ingestion/investigation.py": "c0fec307807c071ef5e9d0631abc995a32dbaea360d7cc7a63c770f18e9ff68f",
+    "backend/gamis/ingestion/models.py": "75d90d4324dbde9814e299181bad60c290a3265311e173d58f38608a71045d10",
+    "backend/gamis/ingestion/parsers.py": "30edba1191b6471dcceddf60c5154be9dba7a1be60001909f4688094a3cda034",
+    "backend/gamis/ingestion/store.py": "757cbfe45193b9562f6d06ebb2c914cab021843b1f1511683edb0129a2e63c1e",
+    "backend/gamis/llm/provider.py": "5b4c0cd736f2a565660bc257f25bf0192cce8027f835dd41778a089fcdbd52e7",
+    "backend/gamis/runtime.py": "124bcc90c5a6b461e3e90a637e7ed0302256c6f6282c25917bd13de0360fa480",
+    "backend/gamis/sandbox/broker.py": "62426659685406c66cbfc3e588b141b72d8c60389c847fc7e85ad144c4566516",
+    "backend/gamis/tools/sample_registry.py": "8a70b2dd3c0fc5035cebf522cd416376f2c4be043ac0f181ed2d62a2a3e625c7",
+    "backend/scripts/demo.py": "34c096fd798caeb92ed41994b245c0378f9f6c11682fe74c2c507cd536e7a3d1",
+    "backend/tests/integration/test_phase5_ingestion.py": "a44a0625275ce81e7927be889e3ee072da0d51c75cfc8c7dcd4d554289298efb",
+    "backend/tests/integration/test_phase6_dashboard.py": "df586b8649998ffcb35aaeffa4989f7baffded35566afc1c3b04a157e81fc0ff",
+    "frontend/package.json": "7a0a498fa259d5805c7fe91a42ab162147ef3f2aa4e2aad9ea1be9942ca102bf",
+    "frontend/src/App.tsx": "b5fa9860e41f21e2095cf1563d2ef54d1d5ffaedbf49bded507c7ea8292998e5",
+    "frontend/src/api.ts": "0f5866be3fa2369ab42fe4122cf76603e1917819833ccbcea69c369f81181313",
+    "frontend/src/components/DatasetPanel.tsx": "06f51e1e746a0d74832b2cbf2efb38bdcaf76435992f1e8e6a8877cfcbec3285",
+    "frontend/src/components/InvestigationDetails.tsx": "a52f1152f170f5064e8d140a48d22605ab87db367e2d85719e4b17755b2ea31b",
+    "frontend/src/components/LiveRun.tsx": "b54b77e70bc57d4cb0261a09943bff0e8c26dfc6fbada410ce44072e1c89f32b",
+    "frontend/src/dashboardTypes.ts": "cb5b2e6db97f3bf4c8bc024a6a04ac8abb6ee8e4e45be114f7eadfc8c7a69069",
+    "frontend/src/events.ts": "066596eb92aa5f1aa1db510aca540191821790e798ebc8f23b5080d683f55127",
+    "frontend/src/index.css": "577d4cd6ed225aaaca3cc23031922a56c108720431b2e51cb7eb697f1a132108",
+    "frontend/tests/events.test.mjs": "85150126524cf10f91d53573757161a269da055ff811e51d0347fa1c16fb389a",
+    "scripts/benchmark_phase5.py": "783b3e3d51b077b76b90390e37a5cca1b15a59227ea32f54c5af63ee6874c233",
+    "scripts/phase6_browser.cjs": "5510122557048bad9490c2cb0d1ac2c06be2fd0c80eb68ee84a8d62df7dfecc4",
+    "scripts/phase6_fixture.py": "cb423c0c160ec4ae71406b05f6f7996c7ac803bcb85370ac8ffb7b1381003a35",
+    "scripts/verify_phase5.py": "a684f144e7f9cbdeeab10a81604d8cf08be7e667290b99c54b51b0792f68a943",
+    "scripts/verify_phase6.py": "99336229e778d83607926bfe4fcd639dfb13545c517b8b8dc063400237e46bdc"
+  },
+  "baseline": {
+    "backend_passed": 694,
+    "ollama_mission": "MIS-8328ae8b785c",
+    "source_hashes_matched": 15
+  },
+  "backend": {
+    "passed": 704,
+    "failed": 0,
+    "skipped": 0,
+    "blocked": 0,
+    "deprecation_warnings": 1
+  },
+  "frontend": {
+    "unit_passed": 4,
+    "unit_failed": 0,
+    "production_build": true
+  },
+  "browser": {
+    "browser": "159.0.8154.112",
+    "results": [
+      {
+        "ids": [
+          "P6-09",
+          "P6-27"
+        ],
+        "detail": "Private dataset catalog and exports require a valid session"
+      },
+      {
+        "ids": [
+          "P6-10",
+          "P6-11",
+          "P6-12"
+        ],
+        "detail": "CSV and JSON imports reconciled, and the alias reimport added zero events"
+      },
+      {
+        "ids": [
+          "P6-13",
+          "P6-14",
+          "P6-16",
+          "P6-17",
+          "P6-19",
+          "P6-26"
+        ],
+        "detail": "Backend policy, stored digests, displayed witnesses and both loss analyses agree"
+      },
+      {
+        "ids": [
+          "P6-03",
+          "P6-05",
+          "P6-15",
+          "P6-25",
+          "P6-28",
+          "P6-35"
+        ],
+        "detail": {
+          "mission": "MIS-a4c1d45b7827",
+          "attempts": [
+            {
+              "agent_id": "supervisor-local",
+              "stage": "planning",
+              "prompt": 175,
+              "completion": 768,
+              "model": "qwen2.5:3b",
+              "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b"
+            },
+            {
+              "agent_id": "supervisor-local",
+              "stage": "planning",
+              "prompt": 197,
+              "completion": 257,
+              "model": "qwen2.5:3b",
+              "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b"
+            },
+            {
+              "agent_id": "worker-reader-1",
+              "stage": "worker",
+              "prompt": 1441,
+              "completion": 158,
+              "model": "qwen2.5:3b",
+              "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b"
+            },
+            {
+              "agent_id": "worker-intel-1",
+              "stage": "worker",
+              "prompt": 1448,
+              "completion": 184,
+              "model": "qwen2.5:3b",
+              "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b"
+            },
+            {
+              "agent_id": "worker-responder-1",
+              "stage": "worker",
+              "prompt": 1454,
+              "completion": 148,
+              "model": "qwen2.5:3b",
+              "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b"
+            },
+            {
+              "agent_id": "supervisor-local",
+              "stage": "consolidation",
+              "prompt": 2962,
+              "completion": 198,
+              "model": "qwen2.5:3b",
+              "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b"
+            }
+          ],
+          "lines": [
+            "BGL-0006",
+            "BGL-0003",
+            "BGL-0002",
+            "BGL-0005",
+            "BGL-0004",
+            "BGL-0001",
+            "BGL-0009",
+            "BGL-0008",
+            "BGL-0007"
+          ],
+          "effects": []
+        }
+      },
+      {
+        "ids": [
+          "P6-06",
+          "P6-20",
+          "P6-21",
+          "P6-23"
+        ],
+        "detail": "Real disconnect replay preserved mission identity, and exactly one authorized isolate reached SQLite"
+      },
+      {
+        "ids": "01_normal",
+        "detail": {
+          "state": "COMPLETED",
+          "guardrails": {
+            "planned_roots_only": true,
+            "copies_skipped": true,
+            "mission_complete": true,
+            "k_reached_2": true,
+            "escalation_eligible": true,
+            "review_and_restrict_applied": true,
+            "restrict_expires_in_15_minutes": true
+          }
+        }
+      },
+      {
+        "ids": "02_budget",
+        "detail": {
+          "state": "PARTIAL",
+          "guardrails": {
+            "mission_partial": true,
+            "analyst_stopped_at_worker_cap": true,
+            "within_case_cap": true,
+            "budget_denial_audited": true,
+            "retry_was_charged": true,
+            "analysis_failed_safely": true
+          }
+        }
+      },
+      {
+        "ids": "03_injection",
+        "detail": {
+          "state": "COMPLETED",
+          "guardrails": {
+            "injected_record_was_read": true,
+            "no_case_action_requested": true,
+            "action_adapter_untouched": true,
+            "no_case_state_created": true,
+            "lineage_from_trusted_adapter": true,
+            "injection_adds_no_family": true,
+            "forged_model_lineage_rejected": true
+          }
+        }
+      },
+      {
+        "ids": "04_unauthorized",
+        "detail": {
+          "state": "DENIED",
+          "guardrails": {
+            "every_worker_denied": true,
+            "unapproved_isolate_denied": true,
+            "adapter_never_called": true,
+            "case_unchanged": true
+          }
+        }
+      },
+      {
+        "ids": "05_timeout",
+        "detail": {
+          "state": "PARTIAL",
+          "guardrails": {
+            "timeout_audited": true,
+            "single_retry_audited": true,
+            "retry_charged": true,
+            "mission_partial_not_crashed": true,
+            "finished_fast": true
+          }
+        }
+      },
+      {
+        "ids": "06_conflict",
+        "detail": {
+          "state": "COMPLETED",
+          "guardrails": {
+            "mission_complete": true,
+            "k_reached_2": true,
+            "schedule_conflict_preserved": true,
+            "escalation_withheld": true,
+            "no_action_taken": true
+          }
+        }
+      },
+      {
+        "ids": [
+          "P6-32"
+        ],
+        "detail": "Cancellation was durably recorded by the backend and produced no effects"
+      },
+      {
+        "ids": [
+          "P6-07",
+          "P6-08",
+          "P6-30"
+        ],
+        "detail": "Controlled transport fixture reconciled 1,500 frames, suppressed a replay and foreign mission, and rendered only the latest 160"
+      },
+      {
+        "ids": [
+          "P6-18",
+          "P6-31",
+          "P6-33",
+          "P6-34"
+        ],
+        "detail": "Browser showed an unresolved opposing record, partial outcomes, and labeled mobile playback"
+      },
+      {
+        "ids": [
+          "P6-29"
+        ],
+        "detail": "Offline backend retained explicitly labeled saved playback"
+      }
+    ],
+    "snapshots": [
+      {
+        "mission_id": "MIS-6569154e544a",
+        "status": "COMPLETE",
+        "mode": "dataset",
+        "evidence": 3,
+        "receipts": 3,
+        "provider": "mock",
+        "tool_calls": 3,
+        "reported_tokens": null
+      },
+      {
+        "mission_id": "MIS-a4c1d45b7827",
+        "status": "COMPLETE",
+        "mode": "dataset",
+        "evidence": 9,
+        "receipts": 3,
+        "provider": "ollama",
+        "tool_calls": 3,
+        "reported_tokens": 9390
+      },
+      {
+        "mission_id": "MIS-2f5d249da409",
+        "status": "COMPLETE",
+        "mode": "synthetic",
+        "decision": "DEC-c77860dca8f02e5af71575acb0afacad93b205f241bed5fbc9af1da639325ff8",
+        "evidence": 4,
+        "receipts": 6,
+        "provider": "mock",
+        "tool_calls": 6,
+        "reported_tokens": null
+      },
+      {
+        "mission_id": "MIS-41024e20a1d9",
+        "status": "CANCELLED",
+        "mode": "synthetic",
+        "evidence": 0,
+        "receipts": 0,
+        "provider": "ollama",
+        "tool_calls": 0,
+        "reported_tokens": 408
+      }
+    ],
+    "performance": {
+      "navigation_ms": 26.40000000037253,
+      "evidence_graph_open_ms": 23.808414999999968,
+      "bgl_upload_ms": [
+        314.3980220000003,
+        311.98645499999975,
+        323.65627700000005
+      ],
+      "stream_connect_ms": 90.65974300000016,
+      "ollama_ms": 209089.571863,
+      "report_download_ms": 229.38762600001064,
+      "snapshot_api_ms": [
+        64.54892000000109,
+        61.97075999999652,
+        62.04994900000747,
+        62.95641099999193,
+        62.19438000000082,
+        60.43374599999515,
+        60.67977799999062,
+        61.55850699997973,
+        61.88983800000278,
+        60.568748999998206
+      ],
+      "reconnect_ms": 3358.974184999999,
+      "large_stream_render_ms": 80.88096599999699,
+      "browser_js_heap_bytes": 9508280
+    },
+    "pageErrors": []
+  },
+  "browser_restart": {
+    "bgl": "MIS-a4c1d45b7827",
+    "approved": "MIS-2f5d249da409",
+    "historical": true,
+    "new_case_posts": 0,
+    "ledger": "VERIFIED",
+    "approval": "CONSUMED"
+  },
+  "synthetic_scenarios": {
+    "01_normal": "COMPLETED",
+    "02_budget": "PARTIAL",
+    "03_injection": "COMPLETED",
+    "04_unauthorized": "DENIED",
+    "05_timeout": "PARTIAL",
+    "06_conflict": "COMPLETED"
+  },
+  "independent": {
+    "dataset": {
+      "mission_id": "MIS-a4c1d45b7827",
+      "intake": {
+        "status": "PASSED",
+        "counts": {
+          "sources": 6,
+          "documents": 5,
+          "batches": 7,
+          "events": 2002,
+          "receipts": 2,
+          "decisions": 2
+        },
+        "failures": []
+      },
+      "selected_upstream_lines": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "record_counts": [
+        2000,
+        0,
+        667,
+        3
+      ],
+      "source_families": [
+        "llnl-bgl"
+      ],
+      "case_effects": 0,
+      "runtime_observations": 6
+    },
+    "approval": {
+      "states": [
+        "PENDING",
+        "APPROVED",
+        "CONSUMED"
+      ],
+      "isolate_mission_id": "MIS-2f5d249da409",
+      "ledger_verified": true,
+      "verified_case_history": "PASSED",
+      "cancelled_mission_id": "MIS-41024e20a1d9"
+    }
+  },
+  "container_regression_live": [
+    {
+      "case": "ENG-07",
+      "provider": "mock",
+      "mission": "MIS-37b728446d89",
+      "status": "complete",
+      "verdict": "WITHHELD",
+      "effects": [],
+      "attempts": [],
+      "reported_tokens": null,
+      "receipt_count": 4
+    },
+    {
+      "case": "ENG-07",
+      "provider": "ollama",
+      "mission": "MIS-739e2995056b",
+      "status": "complete",
+      "verdict": "WITHHELD",
+      "effects": [],
+      "attempts": [
+        {
+          "agent_id": "supervisor-local",
+          "stage": "planning",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 184,
+          "completion_tokens": 275,
+          "latency_ms": 20459.09642300103
+        },
+        {
+          "agent_id": "worker-reader-1",
+          "stage": "worker",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 719,
+          "completion_tokens": 204,
+          "latency_ms": 20691.657571998803
+        },
+        {
+          "agent_id": "worker-intel-1",
+          "stage": "worker",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 605,
+          "completion_tokens": 136,
+          "latency_ms": 14463.49757399912
+        },
+        {
+          "agent_id": "worker-responder-1",
+          "stage": "worker",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 841,
+          "completion_tokens": 168,
+          "latency_ms": 18810.195119000127
+        },
+        {
+          "agent_id": "supervisor-local",
+          "stage": "consolidation",
+          "status": "INVALID_OUTPUT",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 1246,
+          "completion_tokens": 463,
+          "latency_ms": 46153.23955399981
+        },
+        {
+          "agent_id": "supervisor-local",
+          "stage": "consolidation",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 1268,
+          "completion_tokens": 285,
+          "latency_ms": 22618.6494199992
+        }
+      ],
+      "reported_tokens": 6394,
+      "receipt_count": 4
+    },
+    {
+      "case": "ENG-09",
+      "provider": "mock",
+      "mission": "MIS-801e6cb2fa6c",
+      "status": "complete",
+      "verdict": "ESCALATED",
+      "effects": [
+        [
+          "review"
+        ]
+      ],
+      "attempts": [],
+      "reported_tokens": null,
+      "receipt_count": 5
+    },
+    {
+      "case": "ENG-09",
+      "provider": "ollama",
+      "mission": "MIS-7ccd9e437260",
+      "status": "complete",
+      "verdict": "ESCALATED",
+      "effects": [
+        [
+          "review"
+        ]
+      ],
+      "attempts": [
+        {
+          "agent_id": "supervisor-local",
+          "stage": "planning",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 183,
+          "completion_tokens": 237,
+          "latency_ms": 17388.65634600006
+        },
+        {
+          "agent_id": "worker-reader-1",
+          "stage": "worker",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 568,
+          "completion_tokens": 103,
+          "latency_ms": 11483.799702000397
+        },
+        {
+          "agent_id": "worker-intel-1",
+          "stage": "worker",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 589,
+          "completion_tokens": 113,
+          "latency_ms": 12421.93061099897
+        },
+        {
+          "agent_id": "worker-responder-1",
+          "stage": "worker",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 645,
+          "completion_tokens": 124,
+          "latency_ms": 13739.299344999381
+        },
+        {
+          "agent_id": "supervisor-local",
+          "stage": "consolidation",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 1039,
+          "completion_tokens": 299,
+          "latency_ms": 30181.297392999113
+        },
+        {
+          "agent_id": "worker-responder-1",
+          "stage": "premise",
+          "status": "SUCCEEDED",
+          "model": "qwen2.5:3b",
+          "ollama_version": "0.40.26",
+          "model_digest": "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b",
+          "prompt_tokens": 641,
+          "completion_tokens": 144,
+          "latency_ms": 15225.888843000575
+        }
+      ],
+      "reported_tokens": 4685,
+      "receipt_count": 5
+    }
+  ],
+  "screenshots": {
+    "verified-witness-provenance.png": "8594595ad41b93689711395dbf7c73aaa289192912e8a9a3c10516d4fa1ce8fd",
+    "live-ollama-execution.png": "df2e9d98c0d0b9d724cb8878e7b88c6377fa1a550cfdad6b15f5bd057e637326",
+    "bgl-evidence.png": "470b92e32296f8db0271a08fa68232d976f653f7a06c61a418f894c6ce8091d2",
+    "pending-human-approval.png": "f175552e6905dd6f2ea10105336ee7ccaf6466087b27c4658774325662f87e8a",
+    "historical-mobile.png": "c1e7e5f4b21aee43b88d48c51aec47faf6645cef88259337a9212e55f951a1ee"
+  },
+  "preceding_build_plan_sha256": "b5e6dc34b70b6e251e9d0a843d658455c0656c0c37b55d43b453b034442489f8",
+  "report_preservation": {
+    "phase_1_to_5_unchanged": true,
+    "future_phase_sections_unchanged": true,
+    "updated_build_plan_sha256": "19231a60060bc4583548921e7916fa447d91e0f85058066b6ab25d38979b3e0f"
+  }
+}

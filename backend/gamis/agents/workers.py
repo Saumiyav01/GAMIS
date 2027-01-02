@@ -33,7 +33,7 @@ class WorkerAgent:
                  provider: LLMProvider, model: str, clock: Clock, evidence_store: Any,
                  token_budget: TokenBudget, inference: MissionInference | None = None,
                  containment_slots: threading.BoundedSemaphore | None = None,
-                 cpu_seconds: int = 2, memory_mb: int = 192):
+                 cpu_seconds: int = 2, memory_mb: int = 192, observe_runtime: Callable | None = None):
         if signer.principal != Principal(principal_id=worker_id, principal_type="WORKER"):
             raise ValueError(f"signer principal does not match worker {worker_id}")
         self.worker_id, self.role, self._signer = worker_id, role, signer
@@ -41,6 +41,7 @@ class WorkerAgent:
         self._evidence, self._token_budget, self._inference = evidence_store, token_budget, inference
         self._containment_slots = containment_slots
         self._cpu_seconds, self._memory_mb = cpu_seconds, memory_mb
+        self._observe_runtime = observe_runtime
         self._sequence = 0
         # Evidence already collected (and receipted) per assignment, so an in-process task retry after a later
         # failure (e.g. inference) reuses it instead of spending more tool calls against the hard caps.
@@ -58,7 +59,13 @@ class WorkerAgent:
             self._check_active(cancellation, deadline)
             with contained_worker(deadline, cancellation, cpu_seconds=self._cpu_seconds,
                                   memory_mb=self._memory_mb) as child:
-                return self._run(task, assignment, grant, upstream, host, indicator, cancellation, deadline, child)
+                if self._observe_runtime is not None:
+                    self._observe_runtime(assignment, child, "CONTAINED")
+                try:
+                    return self._run(task, assignment, grant, upstream, host, indicator, cancellation, deadline, child)
+                finally:
+                    if self._observe_runtime is not None:
+                        self._observe_runtime(assignment, child, "EXITING")
         finally:
             self._containment_slots.release()
 
@@ -114,6 +121,10 @@ class WorkerAgent:
         if not evidence_ids:
             raise RuntimeError(f"{self.role} collected no source evidence; cannot make evidence-backed claims")
         references = {eid: eid for eid in evidence_ids}
+        # Dataset roles receive only their own projection. The supervisor compares their reports.
+        if any(entry.resource_type == "dataset" and entry.selector != "synthetic-seeds"
+               for entry in assignment.authorized_scope):
+            upstream = ()
         upstream_data = [report.model_dump(mode="json") for report in upstream]
         if self._inference is not None:
             references = {f"E{i}": eid for i, eid in enumerate(references, 1)}
@@ -216,6 +227,10 @@ class WorkerAgent:
     def _call_tool(self, assignment: AgentAssignment, grant: MissionGrant, tool_id: str,
                    operation_id: str, arguments: dict[str, Any]):
         purpose = any(entry.resource_type == PREMISE_RESOURCE for entry in assignment.authorized_scope)
+        dataset = next((entry.selector for entry in assignment.authorized_scope if entry.resource_type == "dataset"),
+                       "synthetic-seeds")
+        if dataset != "synthetic-seeds":
+            arguments = {**arguments, "dataset_id": dataset, "limit": 3}
         request = ToolRequest(
             request_id=f"REQ-{grant.mission_id}-phase2-premise" if purpose else f"REQ-{uuid.uuid4().hex}",
             mission_id=grant.mission_id,
@@ -230,6 +245,8 @@ class WorkerAgent:
                         receipt_id: str) -> EvidenceItem:
         record_id = str(content.get("id", content.get("indicator", "record")))
         evidence_id = f"EV-{assignment.mission_id}-{self.worker_id}-{receipt_id}-{record_id}"
+        if "dataset_id" in content:
+            evidence_id = "EV-" + canonical_digest([assignment.assignment_id, receipt_id, record_id])
         item = EvidenceItem(
             evidence_id=evidence_id, source=source, source_type=SourceType.TOOL_RESULT,
             source_record_id=record_id, content=content, integrity_digest=canonical_digest(content),

@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 SESSION_COOKIE = "gamis_session"
 SESSION_SECONDS = 8 * 60 * 60
 MAX_REQUEST_BYTES = 64 * 1024
+MAX_DATASET_BYTES = 16 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -128,6 +129,10 @@ def _client_key(scope: dict[str, Any]) -> str:
 
 
 def _rate_policy(method: str, path: str) -> tuple[str, int, float] | None:
+    if method == "POST" and path in {"/api/datasets/import", "/api/datasets/missions", "/api/datasets/receipts"}:
+        return "dataset-write", 20, 60
+    if method == "POST" and path.startswith("/api/dashboard/demos/"):
+        return "controlled-demo", 12, 60
     if method == "POST" and path == "/api/auth/login":
         return "login", 10, 60
     if method == "POST" and path == "/api/missions":
@@ -157,12 +162,20 @@ class RequestSecurityMiddleware:
         path = scope.get("path", "")
         method = scope.get("method", "GET").upper()
         headers = {key.lower(): value for key, value in scope.get("headers", ())}
+        if path.startswith("/api/datasets/") and method != "OPTIONS":
+            peer = (scope.get("client") or (None,))[0]
+            if not self.authenticator.enabled or peer not in {"127.0.0.1", "::1"}:
+                await self._error(scope, receive, send, 403, "LOCAL_AUTHENTICATION_REQUIRED",
+                                  "Dataset access requires an authenticated local session.")
+                return
+        body_limit = MAX_DATASET_BYTES if method == "POST" and path == "/api/datasets/import" else MAX_REQUEST_BYTES
+        limit_message = f"Request body exceeds the {body_limit // 1024} KiB limit."
         content_length = headers.get(b"content-length")
         if content_length:
             try:
-                if int(content_length) > MAX_REQUEST_BYTES:
+                if int(content_length) > body_limit:
                     await self._error(scope, receive, send, 413, "REQUEST_TOO_LARGE",
-                                      "Request body exceeds the 64 KiB limit.")
+                                      limit_message)
                     return
             except ValueError:
                 await self._error(scope, receive, send, 400, "INVALID_CONTENT_LENGTH",
@@ -200,7 +213,7 @@ class RequestSecurityMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received_bytes += len(message.get("body", b""))
-                if received_bytes > MAX_REQUEST_BYTES:
+                if received_bytes > body_limit:
                     raise _RequestTooLarge
             return message
 
@@ -216,7 +229,7 @@ class RequestSecurityMiddleware:
             await self.app(scope, limited_receive, secure_send)
         except _RequestTooLarge:
             await self._error(scope, receive, send, 413, "REQUEST_TOO_LARGE",
-                              "Request body exceeds the 64 KiB limit.")
+                              limit_message)
 
     @staticmethod
     def _requires_auth(path: str) -> bool:

@@ -50,3 +50,34 @@
 html, body { background: var(--surface-0); color: var(--text-primary); }
 body { -webkit-font-smoothing: antialiased; }
 .tabular { font-variant-numeric: tabular-nums; }
+
+.field { display: grid; gap: .28rem; min-width: 0; font-size: .8125rem; font-weight: 550; }
+.field :is(input, select, textarea) {
+  width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: .45rem; background: var(--surface-2);
+  padding: .42rem .58rem; color: var(--text-primary); font-size: .875rem; font-weight: 400;
+}
+.field :is(input, select, textarea):focus-visible,
+:is(button, a, summary):focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+.secondary-button, .primary-button, .evidence-link {
+  display: inline-flex; align-items: center; justify-content: center; padding: .5rem .72rem; border: 1px solid var(--border);
+  border-radius: .45rem; min-height: 2.125rem; font-size: .8125rem; line-height: 1.25; font-weight: 600;
+}
+.secondary-button:hover, .evidence-link:hover, .secondary-button[aria-pressed="true"] { border-color: var(--series-1); }
+.primary-button { background: #185ca7; border-color: #185ca7; color: #fff; }
+.primary-button:hover { background: #124b8b; }
+.secondary-button:disabled, .primary-button:disabled { cursor: not-allowed; opacity: .55; }
+.evidence-link { max-width: 100%; text-align: left; overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: .72rem; }
+.evidence-box { min-width: 0; border: 1px solid var(--border); border-radius: .5rem; padding: .8rem; font-size: .875rem; }
+.evidence-box h3 { font-weight: 650; margin-bottom: .32rem; }
+.definition-grid { display: grid; grid-template-columns: minmax(5rem, 1fr) minmax(0, 2.4fr); gap: .34rem .7rem; font-size: .8rem; }
+.definition-grid dt { color: var(--text-secondary); }
+.definition-grid dd { overflow-wrap: anywhere; }
+.detail-table { width: 100%; border-collapse: collapse; text-align: left; font-size: .78rem; }
+.detail-table :is(th, td) { padding: .45rem .55rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.detail-table th { background: var(--surface-2); }
+.status-info, .status-error { padding: .55rem .72rem; border: 1px solid var(--border); border-radius: .4rem; font-size: .875rem; margin-block: .45rem; }
+.status-error { color: #b72035; border-color: #b72035; }
+:root[data-theme="dark"] .status-error { color: #ff8d9b; }
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .status-error { color: #ff8d9b; }
+}

@@ -38,7 +38,15 @@ class MissionStream:
 
     def _emit(self, out: list, kind: str, data: dict[str, Any]) -> None:
         self._seq += 1
-        out.append({"id": self._seq, "event": kind, "data": {"mission_id": self.mission_id, **data}})
+        if kind == "action" and data.get("operation_id"):
+            key = f"action:{data['operation_id']}"
+        elif data.get("seq"):
+            key = f"ledger:{data['seq']}:{kind}"
+        elif kind == "step":
+            key = f"task:{data['task_id']}:{data['status']}"
+        else:
+            key = kind
+        out.append({"id": self._seq, "event": kind, "data": {**data, "mission_id": self.mission_id, "event_key": key}})
 
     def poll(self) -> list[dict[str, Any]]:
         """Everything new since the last poll; ends with ``complete`` once the mission and its job are final."""
@@ -73,7 +81,7 @@ class MissionStream:
             "host": traces.scope_value(grant, "host"), "indicator": traces.scope_value(grant, "indicator"),
             "signed_by": grant.issuer_identity.principal_id, "expires_at": grant.expires_at.isoformat(),
             "role_sources": traces.role_sources(grant), "permitted_tools": list(grant.permitted_tools),
-            "caps": {"worker": WORKER_TOOL_CALL_CAP, "case": CASE_TOOL_CALL_CAP}})
+            "caps": {"worker": WORKER_TOOL_CALL_CAP, "case": grant.global_resource_limits.max_tool_calls}})
 
     def _steps(self, out: list) -> None:
         for task in self.rt.mission_store.tasks(self.mission_id):
@@ -167,15 +175,24 @@ class MissionStream:
     def _complete(self, out: list, mission: dict[str, Any]) -> None:
         job = self.ctx.jobs.get(self.mission_id)
         report = mission["report"]
-        usage = traces.budget_usage(self.rt, self.mission_id)
+        grant = self.rt.mission_store.grant(self.mission_id)
+        usage = traces.budget_usage(self.rt, self.mission_id, grant=grant)
         data: dict[str, Any] = {"status": mission["status"], "job_status": getattr(job, "status", None),
                                 "error": getattr(job, "error", None) or mission.get("failure"), "budget": usage}
+        if mission["status"] == "CANCELLED":
+            self._emit(out, "complete", {**data, "verdict": "WITHHELD", "trace": None})
+            return
+        if self.rt.intake is not None and report is not None:
+            decision = self.rt.intake.decision(self.mission_id)
+            eligible = bool(decision and not decision["dual_evidence"]["blockers"])
+            self._emit(out, "complete", {**data, "verdict": "ELIGIBLE_NO_ACTION" if eligible else "WITHHELD",
+                                          "eligible": eligible, "trace": None, "dataset": True})
+            return
         if report is None:
             self._emit(out, "complete", {**data, "verdict": "FAILED", "trace": None})
             return
         case = getattr(job, "case", None)
         work = getattr(job, "casework", None)
-        grant = self.rt.mission_store.grant(self.mission_id)
         host = traces.scope_value(grant, "host") or ""
         events = load_all()["logs"]
         read_ids = traces.read_record_ids(report)

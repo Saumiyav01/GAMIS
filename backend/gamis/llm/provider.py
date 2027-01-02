@@ -357,6 +357,11 @@ class OllamaProvider:
 class MockProvider:
     """Deterministic local provider; no network, external API, or model is used."""
 
+    _registered_dataset = False
+
+    def __init__(self, *, registered_dataset: bool = False):
+        self._registered_dataset = registered_dataset
+
     def list_models(self) -> tuple[str, ...]:
         return ("gamis-deterministic-mock",)
 
@@ -370,7 +375,8 @@ class MockProvider:
         if model_name == "MissionPlan":
             raw = {"tasks": [
                 {"task_id": "research", "worker_role": "evidence-reader",
-                 "objective": "Collect relevant synthetic network and authentication event evidence.",
+                 "objective": ("Collect authorized registered events." if self._registered_dataset else
+                               "Collect relevant synthetic network and authentication event evidence."),
                  "success_criteria": ["Cite gateway receipts and source event identifiers."], "depends_on": []},
                 {"task_id": "analysis", "worker_role": "intel-analyst",
                  "objective": "Analyze the collected records for patterns and alternative explanations.",
@@ -382,7 +388,9 @@ class MockProvider:
             evidence_ids = _prompt_evidence_ids(prompt)
             if not evidence_ids:
                 raise LLMError("mock worker requires at least one gateway-collected evidence item")
-            if "role: responder" in prompt.lower():
+            if self._registered_dataset:
+                text = "The gateway returned the cited registered observation. Its factual interpretation requires review."
+            elif "role: responder" in prompt.lower():
                 text = "Available synthetic records support a possible security incident, but do not establish attribution or impact."
             elif "role: intel-analyst" in prompt.lower():
                 text = "Repeated failed logins followed by a successful login from the same source are suspicious."
@@ -393,6 +401,10 @@ class MockProvider:
                 "contradicting_evidence_ids": [], "rationale": "Deterministic mock assessment of synthetic evidence."
             }], "limitations": ["Only synthetic log and intelligence sources are available."],
                    "missing_information": ["Production telemetry and impact evidence are unavailable."]}
+            if self._registered_dataset:
+                raw["claims"][0]["rationale"] = "Deterministic receipt citation for a registered record."
+                raw["limitations"] = ["Mock provider reports receipt-linked observations and leaves factual interpretation unverified."]
+                raw["missing_information"] = []
         elif model_name == "LLMFinalAssessment":
             evidence_ids = _prompt_evidence_ids(prompt)
             if not evidence_ids:
@@ -405,6 +417,10 @@ class MockProvider:
                 "contradicting_evidence_ids": [], "rationale": "Based only on cited synthetic records."
             }], "missing_information": ["Real environment telemetry", "Confirmed impact and attribution"],
                    "limitations": ["Mock provider; no model inference was performed."], "confidence": 0.7}
+            if self._registered_dataset:
+                observation = "The cited records are available for governed evidence review."
+                raw.update(executive_summary=observation, conclusion=observation, missing_information=[])
+                raw["claims"][0].update(statement=observation, rationale="Deterministic citation of registered observations.")
         else:
             raise LLMError(f"mock provider does not implement structured response {model_name}")
         try:
